@@ -16,8 +16,7 @@
   硬约束 pass: PF_oos>1 & IS>0 & OOS笔数>=8 & 全样本笔数>=15 & 最大回撤<=15%
   软目标 rank: 达标集合内 最大化 全样本收益（OOS 作 tiebreak）
 
-数据：INTC 永续在 Bitget（INTCUSDT，OKX 无此合约），直连分页拉取；
-沙箱内需走代理：INTC_PROXY=http://127.0.0.1:10808（不设则用系统默认）。
+数据：本地 JSON（backend/backtest/data/INTC_2026_{15m,30m,1H}.json，2026-02-26 ~ 2026-11-30）。
 """
 import os, sys, json, datetime as dt
 
@@ -32,13 +31,10 @@ sys.path.insert(0, BACKEND)
 
 from skhynix_pattern_opt import st_of, run_backtest, score  # noqa: E402
 
-DB = os.path.join(BACKEND, "candle_data.db")
-BITGET_SYM = "INTCUSDT"
-DB_SYM = "INTC-USDT"
+DATA_DIR = os.path.join(BACKEND, "backtest", "data")
+JSON_FILE = {"15m": "INTC_2026_15m.json", "30m": "INTC_2026_30m.json", "1h": "INTC_2026_1H.json"}
 FEE = 0.001          # 每笔往返
 IS_FRAC = 0.70       # 前70%样本内 / 后30%样本外
-
-PROXY = os.environ.get("INTC_PROXY", "http://127.0.0.1:10808")
 
 # ── 每周期网格（与 SNDK 完全一致）──────────────────────────
 TF_CFG = {
@@ -70,67 +66,7 @@ def base_exit(tp, ratio, sl_mode, sl):
                 move_sl_to_entry=True, trail_with_st=True)
 
 
-# ── 数据获取（Bitget 直连分页）──────────────────────────────
-def _opener():
-    import urllib.request as _u
-    if PROXY:
-        return _u.build_opener(_u.ProxyHandler({"http": PROXY, "https": PROXY}))
-    return _u.build_opener(_u.ProxyHandler({}))
-
-
-def _bg_get(opener, url, retries=5):
-    import urllib.request as _u
-    import time as _t
-    last = None
-    for i in range(retries):
-        try:
-            return json.loads(opener.open(url, timeout=20).read())
-        except Exception as e:
-            last = e
-            _t.sleep(1.0 * (i + 1))
-    print(f"[数据] 请求失败(重试{retries}次后放弃该页): {last}")
-    return None
-
-
-BITGET_GRAN = {"15m": "15m", "30m": "30m", "1h": "1H"}
-
-
-def fetch_tf(tf, limit):
-    import time as _t
-    gran = BITGET_GRAN[tf]
-    opener = _opener()
-    out = {}
-    end = int(_t.time() * 1000)
-    miss = 0
-    while len(out) < limit:
-        url = (f"https://api.bitget.com/api/v2/mix/market/candles"
-               f"?productType=usdt-futures&symbol={BITGET_SYM}"
-               f"&granularity={gran}&limit=200&endTime={end}")
-        d = _bg_get(opener, url)
-        if not d or d.get("code") != "00000" or not d.get("data"):
-            miss += 1
-            if miss >= 3:
-                print(f"[数据] Bitget {tf} 连续 3 页失败，保留已拉取 {len(out)} 根")
-                break
-            _t.sleep(2)
-            continue
-        miss = 0
-        rows = d["data"]
-        for r in rows:
-            out[int(r[0])] = dict(ts=int(r[0]), o=float(r[1]), h=float(r[2]),
-                                  l=float(r[3]), c=float(r[4]))
-        old = min(int(r[0]) for r in rows)
-        if old >= end:
-            break
-        end = old - 1
-        if len(rows) < 200:
-            break
-        _t.sleep(0.05)
-    bars = [out[k] for k in sorted(out)]
-    print(f"[数据] Bitget {BITGET_SYM} {tf} 拉取 {len(bars)} 根")
-    return bars
-
-
+# ── 数据加载（本地 JSON）──────────────────────────────────
 def adjust_break(bars):
     """自动复权：检测相邻收盘 |涨跌|>50% 的断崖（拆股/重定基），
     把断崖之前的价格整体缩放，保证收益类指标连续。"""
@@ -147,31 +83,14 @@ def adjust_break(bars):
     return bars
 
 
-def store_tf(tf, bars):
-    import sqlite3
-    con = sqlite3.connect(DB)
-    con.executemany(
-        "INSERT OR REPLACE INTO candles(symbol,tf,ts,o,h,l,c,vol) VALUES(?,?,?,?,?,?,?,?)",
-        [(DB_SYM, tf, b["ts"], b["o"], b["h"], b["l"], b["c"], 0.0) for b in bars])
-    con.commit(); con.close()
-
-
-def load_db_tf(tf):
-    import sqlite3
-    con = sqlite3.connect(DB)
-    rows = con.execute("SELECT ts,o,h,l,c FROM candles WHERE symbol=? AND tf=? ORDER BY ts",
-                       (DB_SYM, tf)).fetchall()
-    con.close()
-    return [{"ts": r[0], "o": r[1], "h": r[2], "l": r[3], "c": r[4]} for r in rows]
-
-
 def load_tf(tf):
-    bars = load_db_tf(tf)
-    if len(bars) < 300:
-        fresh = fetch_tf(tf, TF_CFG[tf]["fetch"])
-        if fresh:
-            store_tf(tf, fresh)
-            bars = load_db_tf(tf)
+    path = os.path.join(DATA_DIR, JSON_FILE[tf])
+    with open(path, encoding="utf-8") as f:
+        raw = json.load(f)
+    bars = [dict(ts=int(b["ts"]), o=float(b["o"]), h=float(b["h"]),
+                 l=float(b["l"]), c=float(b["c"])) for b in raw]
+    bars.sort(key=lambda b: b["ts"])
+    print(f"[数据] 本地 {path} 共 {len(bars)} 根")
     return adjust_break(bars)
 
 
@@ -293,11 +212,6 @@ def opt_tf(tf):
 
 
 def main():
-    print("=== 拉取 INTC 15m/30m/1h 数据入库（Bitget 直连，走代理）===")
-    for tf in TF_CFG:
-        fresh = fetch_tf(tf, TF_CFG[tf]["fetch"])
-        if fresh:
-            store_tf(tf, fresh)
     out = []
     for tf in ("15m", "30m", "1h"):
         try:

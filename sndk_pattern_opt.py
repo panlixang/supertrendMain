@@ -33,6 +33,8 @@ except Exception:
 HERE = os.path.dirname(os.path.abspath(__file__))
 BACKEND = os.path.join(HERE, "backend")
 sys.path.insert(0, BACKEND)
+# backend/*.py 已被 2026-11-30『数据保存』提交移除；indicators.py 从 git 历史提取到 _sndk_dep
+sys.path.insert(0, os.path.join(HERE, "_sndk_dep"))
 
 from skhynix_pattern_opt import st_of, run_backtest, score   # noqa: E402
 

@@ -33,6 +33,8 @@ except Exception:
 HERE = os.path.dirname(os.path.abspath(__file__))
 BACKEND = os.path.join(HERE, "backend")
 sys.path.insert(0, BACKEND)
+# backend/*.py 已在『数据保存』提交移除；indicators/history 从 git 历史提取到 _sndk_dep
+sys.path.insert(0, os.path.join(HERE, "_sndk_dep"))
 
 from indicators import super_trend          # noqa: E402
 import history                              # noqa: E402
