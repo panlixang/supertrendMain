@@ -240,19 +240,29 @@ def sim4(bars, st_id, st_trail, atr, side, entry_i, exit_i, cfg):
     """广义单笔模拟。cfg 在 BASE_EXIT 字段之外支持：
       trail_mode: "st"(跟踪线=st_trail) / "chandelier"(极值-k·ATR) / "lock"(峰值回吐上限)
       trail_k: 吊灯 ATR 倍数;  lock_g: 回吐锁定百分比
-    逐根顺序与 skhynix.simulate 完全一致：先更新跟踪线→查止损→查 TP1→保本。"""
+      sl_mode="atr" + sl_k:     F1 风险退出线 stop0 = entry ∓ sl_k·ATR_entry
+      cap_c + cap_r0:           F2 MFE 捕获线（激活后 stop ← entry ± cap_c·(peak-entry)）
+      tp_mode="atr" + tp_atr:   F3 ATR 尺度 TP1 = entry ± tp_atr·ATR_entry
+    逐根顺序与 skhynix.simulate 完全一致：先更新跟踪线→捕获线→查止损→查 TP1→保本。"""
     long = (side == "buy")
     entry = bars[entry_i]["c"]
+    ea = atr[entry_i]                     # 入场根 ATR（F1/F2/F3 的尺度）
     id_line = (st_id["up"] if long else st_id["dn"])[entry_i]
-    if cfg["sl_mode"] == "st" and id_line is not None:
+    if cfg.get("sl_mode") == "atr" and ea is not None:
+        stop = entry - cfg["sl_k"] * ea if long else entry + cfg["sl_k"] * ea
+    elif cfg["sl_mode"] == "st" and id_line is not None:
         stop = id_line
     else:
         stop = entry * (1 - cfg["sl_pct"] / 100) if long else entry * (1 + cfg["sl_pct"] / 100)
-    tp1_price = entry * (1 + cfg["tp1_pct"] / 100) if long else entry * (1 - cfg["tp1_pct"] / 100)
+    if cfg.get("tp_mode") == "atr" and ea is not None:
+        tp1_price = entry + cfg["tp_atr"] * ea if long else entry - cfg["tp_atr"] * ea
+    else:
+        tp1_price = entry * (1 + cfg["tp1_pct"] / 100) if long else entry * (1 - cfg["tp1_pct"] / 100)
     tp1_done = False
     realized = 0.0
     peak = entry                     # 持仓方向有利极值（多头=最高价，空头=最低价）
     mode = cfg.get("trail_mode", "st")
+    cc, cr0 = cfg.get("cap_c"), cfg.get("cap_r0")
     for k in range(entry_i + 1, exit_i + 1):
         lo, hi = bars[k]["l"], bars[k]["h"]
         peak = max(peak, hi) if long else min(peak, lo)
@@ -268,6 +278,11 @@ def sim4(bars, st_id, st_trail, atr, side, entry_i, exit_i, cfg):
             cand = peak * (1 - cfg["lock_g"] / 100) if long else peak * (1 + cfg["lock_g"] / 100)
             if (long and cand > stop) or (not long and cand < stop):
                 stop = cand
+        if cc is not None and ea is not None:      # F2: 入场锚定 MFE 捕获线（棘轮）
+            if (long and peak - entry >= cr0 * ea) or (not long and entry - peak >= cr0 * ea):
+                cand = entry + cc * (peak - entry)
+                if (long and cand > stop) or (not long and cand < stop):
+                    stop = cand
         if (long and lo <= stop) or (not long and hi >= stop):
             px = stop
             realized += ((1 - cfg["tp1_ratio"] / 100) * ((px - entry) / entry if long
