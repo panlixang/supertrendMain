@@ -53,6 +53,7 @@ class RouteErrorBoundary extends Component {
 const MENU_ITEMS = [
   { path: "/", label: "首页", icon: "📊" },
   { path: "/pattern", label: "形态识别", icon: "📐" },
+  { path: "/ai-learn", label: "AI学习策略", icon: "🤖" },
   { path: "/combo", label: "综合指标", icon: "📡" },
 ];
 
