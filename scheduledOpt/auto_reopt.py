@@ -12,6 +12,9 @@
   4. 解析各脚本"汇总推荐"输出, 写入 backend/backtest/params/params_{YYYYMMDD}.md/.json,
      并覆盖 params_latest.md/.json（稳定路径）。
   5. 对比 43 服务器线上配置, 有差异的品种标 ⚠️ 需调整并列出差异字段。
+  6. ML 平台双月复验（backend/backtest/ml_platform/run_revalidation.py）:
+     重跑已裁决实验 #1-#8 同口径套件, 盯基线漂移与 wf_fail→wf_pass 晋级信号。
+     ⚠️ 标记行需人工评审; --skip-reval 跳过, --reval-fast 只跑树模型四项。
 
 用法:
   py scheduledOpt/auto_reopt.py                 # 由计划任务调用, 非执行日自动退出
@@ -300,6 +303,37 @@ def run_opt_scripts(log, date_tag):
     return results
 
 
+# ── ML 平台双月复验 ───────────────────────────────────────
+REVAL_SCRIPT = os.path.join(ROOT, "backend", "backtest", "ml_platform",
+                            "run_revalidation.py")
+
+
+def run_revalidation(log, fast=False):
+    """重跑 ML 平台固定复验套件（实验 #1-#8 同口径），盯基线漂移与晋级信号。
+
+    摘要写 ml_platform/reports/revalidation_latest.json；⚠️ 标记行需要人工评审。
+    """
+    if not os.path.exists(REVAL_SCRIPT):
+        log("[复验] !! 未找到 run_revalidation.py, 跳过")
+        return
+    fast_args = ["--fast"] if fast else []
+    log(f"[复验] 运行 run_revalidation.py {' '.join(fast_args) or '(全套件)'} ...")
+    try:
+        p = subprocess.run([sys.executable, REVAL_SCRIPT] + fast_args,
+                           cwd=ROOT, capture_output=True, text=True,
+                           timeout=7200, env=dict(os.environ,
+                                                  PYTHONIOENCODING="utf-8"))
+        out = (p.stdout or "") + (p.stderr or "")
+        for line in out.splitlines():
+            if ("⚠️" in line or "晋级" in line or "漂移" in line
+                    or "复验摘要" in line or "wf_fail" in line
+                    or "wf_pass" in line or "跳过" in line or "无漂移" in line):
+                log(f"[复验] {line.strip()}")
+        log(f"[复验] 完成 rc={p.returncode}")
+    except Exception as e:
+        log(f"[复验] !! 运行失败 {e!r}")
+
+
 # ── 43 线上对比 ───────────────────────────────────────────
 def get43(log):
     try:
@@ -497,6 +531,10 @@ def main():
     ap.add_argument("--no-43", action="store_true", help="跳过 43 线上对比")
     ap.add_argument("--selftest", action="store_true",
                     help="解析根目录旧日志测试流程, 不刷数据不跑寻优")
+    ap.add_argument("--skip-reval", action="store_true",
+                    help="跳过 ML 平台双月复验套件")
+    ap.add_argument("--reval-fast", action="store_true",
+                    help="复验只跑树模型四项, 跳过 HMM 两项")
     args = ap.parse_args()
 
     today = dt.date.today()
@@ -535,6 +573,8 @@ def main():
         entries = None if args.no_43 else get43(log)
         comp = compare_online(results, entries, log)
         write_report(results, comp, log, date_tag, data_last, selftest=args.selftest)
+        if not args.selftest and not args.skip_reval:
+            run_revalidation(log, fast=args.reval_fast)
         log("===== auto_reopt 完成 =====")
     finally:
         log.close()

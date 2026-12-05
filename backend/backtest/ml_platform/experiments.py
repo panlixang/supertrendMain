@@ -98,13 +98,15 @@ def register_experiment(*, model: str, symbol: str, tf: str, data_file: str,
                         label_cfg: dict, feature_set: str,
                         n_samples: int, n_win: int) -> int:
     con = _connect()
+    sha = file_sha(data_file) if os.path.isfile(data_file) else data_file
     cur = con.execute(
         "INSERT INTO experiments (created_at, model, symbol, tf, data_file,"
         " data_sha, git_commit, st_periods, st_multiplier, label_cfg,"
         " feature_set, n_samples, n_win, status)"
         " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'candidate')",
         (time.strftime("%Y-%m-%d %H:%M:%S"), model, symbol, tf,
-         os.path.basename(data_file), file_sha(data_file), git_commit(),
+         os.path.basename(data_file) if os.path.isfile(data_file) else data_file,
+         sha, git_commit(),
          st_periods, st_multiplier, json.dumps(label_cfg, ensure_ascii=False),
          feature_set, n_samples, n_win))
     con.commit()

@@ -39,7 +39,7 @@ def fit_params(r: np.ndarray) -> dict:
     for _ in range(MAX_ITER):
         # ── E-step：对数域前向-后向 ──
         log_b = _log_emission(r, params)             # (T, 2)
-        log_a = np.log(params["A"])
+        log_a = np.log(np.maximum(params["A"], 1e-300))
         alpha = np.zeros((T, 2))
         alpha[0] = np.log(params["pi"]) + log_b[0]
         for t in range(1, T):
@@ -52,12 +52,13 @@ def fit_params(r: np.ndarray) -> dict:
             beta[t] = m + np.log(
                 np.exp(log_a + (beta[t + 1] + log_b[t + 1] - m)[None, :]).sum(axis=1))
         ll = _log_norm(alpha)
-        gamma = np.exp(alpha + beta - ll[:, None])                # (T,2) 平滑概率
+        gamma = np.clip(np.exp(np.clip(alpha + beta - ll[:, None],
+                                       -700.0, 700.0)), 0.0, 1.0)  # (T,2) 平滑概率
         # xi 累计（对数域按总似然归一）
         log_xi_num = (alpha[:-1, :, None] + log_a[None, :, :]
                       + log_b[1:, None, :] + beta[1:, None, :])
         log_xi_num -= ll[-1]
-        xi_sum = np.exp(log_xi_num).sum(axis=0)                  # (2,2)
+        xi_sum = _safe_exp(log_xi_num).sum(axis=0)               # (2,2)
         # ── M-step ──
         w = gamma.sum(axis=0) + 1e-12
         pi0 = gamma[0] / max(gamma[0].sum(), 1e-300)
@@ -107,7 +108,7 @@ def favorable_prob(r_fit: np.ndarray, r_all: np.ndarray,
 
 
 def _log_emission(r: np.ndarray, params: dict) -> np.ndarray:
-    sd = params["sd"][None, :]
+    sd = np.maximum(params["sd"], MIN_VAR)[None, :]
     z = (r[:, None] - params["mu"][None, :]) / sd
     return (-0.5 * z ** 2 - np.log(sd) - 0.5 * np.log(2 * np.pi))
 
@@ -115,3 +116,7 @@ def _log_emission(r: np.ndarray, params: dict) -> np.ndarray:
 def _log_norm(alpha: np.ndarray) -> np.ndarray:
     m = np.max(alpha, axis=1)
     return m + np.log(np.exp(alpha - m[:, None]).sum(axis=1))
+
+
+def _safe_exp(x: np.ndarray) -> np.ndarray:
+    return np.exp(np.clip(x, -700.0, 700.0))

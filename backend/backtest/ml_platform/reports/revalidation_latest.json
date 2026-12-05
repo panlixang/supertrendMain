@@ -1,0 +1,100 @@
+{
+ "date": "2026-12-05",
+ "mode": "fast",
+ "experiments": [
+  {
+   "name": "btc_1h_lgbm",
+   "script": "run_report.py",
+   "returncode": 1,
+   "report": "E:\\个人文档\\supertrendMain-master\\backend\\backtest\\ml_platform\\reports\\BTC_1H_lgbm_meta_20261205_162125.json",
+   "verdict": "wf_fail",
+   "base_ret_sum_pct": 254.93,
+   "base_pf": 1.609,
+   "auc": 0.505,
+   "delta_ret_pct": -1.2,
+   "checks": {
+    "delta_ret_positive": false,
+    "delta_pf_above_bar": false,
+    "fold_stability": false,
+    "enough_trades": true
+   },
+   "seconds": 3.4
+  },
+  {
+   "name": "pooled_1h_lgbm",
+   "script": "run_report.py",
+   "returncode": 1,
+   "report": "E:\\个人文档\\supertrendMain-master\\backend\\backtest\\ml_platform\\reports\\SNDK+INTC+GOOGL+NVDA_1H_lgbm_meta_20261205_162130.json",
+   "verdict": "wf_fail",
+   "base_ret_sum_pct": 369.58,
+   "base_pf": 1.302,
+   "auc": 0.534,
+   "delta_ret_pct": -58.27,
+   "checks": {
+    "delta_ret_positive": false,
+    "delta_pf_above_bar": false,
+    "fold_stability": false,
+    "enough_trades": true
+   },
+   "seconds": 4.6
+  },
+  {
+   "name": "pooled_30m_lgbm",
+   "script": "run_report.py",
+   "returncode": 1,
+   "report": "E:\\个人文档\\supertrendMain-master\\backend\\backtest\\ml_platform\\reports\\SNDK+INTC+GOOGL+NVDA_30m_lgbm_meta_20261205_162136.json",
+   "verdict": "wf_fail",
+   "base_ret_sum_pct": 335.78,
+   "base_pf": 1.148,
+   "auc": 0.577,
+   "delta_ret_pct": -155.32,
+   "checks": {
+    "delta_ret_positive": false,
+    "delta_pf_above_bar": false,
+    "fold_stability": false,
+    "enough_trades": true
+   },
+   "seconds": 6.3
+  },
+  {
+   "name": "pooled_30m_ctx",
+   "script": "run_report.py",
+   "returncode": 1,
+   "report": "E:\\个人文档\\supertrendMain-master\\backend\\backtest\\ml_platform\\reports\\SNDK+INTC+GOOGL+NVDA_30m_lgbm_meta_20261205_162151.json",
+   "verdict": "wf_fail",
+   "base_ret_sum_pct": 335.78,
+   "base_pf": 1.148,
+   "auc": 0.582,
+   "delta_ret_pct": -142.89,
+   "checks": {
+    "delta_ret_positive": false,
+    "delta_pf_above_bar": false,
+    "fold_stability": false,
+    "enough_trades": true
+   },
+   "seconds": 15.5
+  },
+  {
+   "name": "regime_compare_1h",
+   "script": "run_regime_compare.py",
+   "returncode": 1,
+   "report": "E:\\个人文档\\supertrendMain-master\\backend\\backtest\\ml_platform\\reports\\regime_compare_1H_20261205_162635.json",
+   "verdict": "wf_fail",
+   "base_ret_sum_pct": 369.58,
+   "base_pf": 1.302,
+   "auc": null,
+   "delta_ret_pct": -79.92,
+   "checks": {
+    "hmm_delta_positive": false,
+    "hmm_beats_er": true,
+    "fold_stability": false
+   },
+   "seconds": 282.5
+  },
+  {
+   "name": "hmm_weighted_1h",
+   "skipped": true
+  }
+ ],
+ "flags": []
+}

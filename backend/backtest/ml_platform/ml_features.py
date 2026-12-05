@@ -21,6 +21,7 @@
 """
 from __future__ import annotations
 
+import bisect
 import json
 import math
 import os
@@ -53,12 +54,21 @@ V3_FEATURES = [
     "flip50", "er20", "dist_base_ma", "adx_chg20", "er_chg20",
     "vol100", "st_dist_aux",
 ]
+# 跨品种/跨周期上下文特征（实验 #8 新信息源：领先者状态 + 相对强弱 + 长周期位置）
+CTX_FEATURES = [
+    "ctx_btc_ret24", "ctx_btc_ret4d", "ctx_btc_dist_ma30", "ctx_btc_vol_ratio",
+    "ctx_btc_er20", "ctx_rel_ret24", "ctx_eth_ret24", "ctx_ma_slope_4h",
+]
 FEATURE_NAMES = BASE_FEATURES + V3_FEATURES
 FEATURE_SET = "base15+v3.1"
+CTX_FEATURE_SET = "base15+v3.1+ctx.1"
 # 池化模式追加第 27 列：品种编号（0=未指定/单品种）
 POOLED_FEATURE_SET = "base15+v3.1+sym"
+POOLED_CTX_FEATURE_SET = "base15+v3.1+ctx.1+sym"
 SYMS_1H = ["SNDK", "INTC", "GOOGL", "NVDA", "SKHYNIX", "BTC", "ETH",
            "MU", "AMD", "CL", "TSLA", "AVGO", "SPCX"]
+TF_SECONDS = {"15m": 900, "30m": 1800, "1H": 3600}
+LEADERS = ("BTC", "ETH")          # 领先者：crypto 与风险资产共同参照
 
 # BTC 1h 线上出场口径（43 服务器，2026-11-30 六年长样本验证保留的那套）
 BTC_1H_EXIT = {"tp1_pct": 2.0, "tp1_ratio": 30.0, "sl_mode": "st",
@@ -132,13 +142,62 @@ def make_exit_rules(cfg: dict) -> ExitRules:
     )
 
 
+def prepare_ctx(leaders: dict[str, list[dict]], bar_sec: int) -> dict:
+    """预计算领先者（BTC/ETH）的因果序列，供逐信号取上下文特征。"""
+    bars_24 = 86400 // bar_sec
+    bars_4d = 4 * 86400 // bar_sec
+    out = {"bars_24": bars_24, "bars_4d": bars_4d}
+    for sym, candles in leaders.items():
+        c = [x["c"] for x in candles]
+        ts = [x["ts"] for x in candles]
+        st = super_trend([x["o"] for x in candles], [x["h"] for x in candles],
+                         [x["l"] for x in candles], c,
+                         periods=10, multiplier=3.0, change_atr=True)
+        atr = st["atr"]
+        out[sym] = {"ts": ts, "c": c, "ma30": ta_sma(c, 30),
+                    "atr": atr, "er20": _er20_series(c)}
+    return out
+
+
+def _leader_feats(ctx: dict, sym_key: str, ts: int, own_ret24: float | None,
+                  want_rel: bool) -> list:
+    """单个领先者按时间对齐的因果特征；want_rel 时末位追加相对强弱。
+
+    长度恒定：5 个基本特征（+1 相对强弱）——数据不足时返回等长 None，
+    保证所有样本特征向量等长（None→NaN 由 LightGBM 处理）。
+    """
+    n_ret = 6 if want_rel else 5
+    d = ctx.get(sym_key)
+    if not d:
+        return [None] * n_ret
+    j = bisect.bisect_right(d["ts"], ts) - 1
+    b24, b4d = ctx["bars_24"], ctx["bars_4d"]
+    if j < b4d:
+        return [None] * n_ret
+    ret24 = d["c"][j] / d["c"][j - b24] - 1
+    ret4d = d["c"][j] / d["c"][j - b4d] - 1
+    ma = d["ma30"][j]
+    base_atr = [x for x in d["atr"][max(0, j - 96):j] if x not in (None, 0)]
+    mean_a = sum(base_atr) / len(base_atr) if base_atr else 0.0
+    feats = [ret24, ret4d,
+             (d["c"][j] / ma - 1) if ma else None,
+             (d["atr"][j] / mean_a) if mean_a else None,
+             d["er20"][j]]
+    if want_rel:
+        feats.append((own_ret24 - ret24) if own_ret24 is not None else None)
+    return feats
+
+
 def build_dataset(candles: list[dict], st_periods: int, st_multiplier: float,
                   exit_cfg: dict, fee_rate: float = 0.0005,
-                  sym_id: int | None = None) -> dict:
+                  sym_id: int | None = None, tf: str = "1H",
+                  leaders: dict[str, list[dict]] | None = None) -> dict:
     """生成 meta-labeling 数据集。
 
     sym_id 不为 None 时在特征末尾追加品种编号列（池化训练用，
     CatBoost 以 cat_features=[最后一列] 原生处理）。
+    leaders 不为 None 时追加跨品种上下文特征（ctx_btc_* / ctx_eth_* /
+    ctx_rel_ret24 / ctx_ma_slope_4h），前置条件：leaders 含 BTC/ETH 同 tf 数据。
     返回 {"samples": [...], "label_stats": {...}, "engine_summary": {...}}
     每个 sample: ts/i/type/feat(列表)/label/pnl_pct/exit_ts
     """
@@ -179,6 +238,19 @@ def build_dataset(candles: list[dict], st_periods: int, st_multiplier: float,
 
     samples: list[dict] = []
     prev_i = None
+    # 上下文特征前置计算（仅当传入 leaders）
+    bar_sec = TF_SECONDS.get(tf, 3600)
+    bars_24 = 86400 // bar_sec
+    bars_per_4h = 14400 // bar_sec
+    ctx = prepare_ctx(leaders, bar_sec) if leaders else None
+    # 品种自身 4h 重采样 MA30 斜率序列（一次预计算）
+    ma4_slope: list[float] | None = None
+    if leaders:
+        c4 = [c[k] for k in range(0, n, bars_per_4h)]
+        ma4 = ta_sma(c4, 30)
+        ma4_slope = [(ma4[k] / ma4[k - 10] - 1) * 100.0
+                     if k >= 10 and ma4[k] and ma4[k - 10] else None
+                     for k in range(len(ma4))]
     for f in flips:
         i, typ = f["i"], f["type"]
         trade = pnl_by_ts.get(candles[i]["ts"])
@@ -240,7 +312,21 @@ def build_dataset(candles: list[dict], st_periods: int, st_multiplier: float,
             v3_f = [None] * len(V3_FEATURES)
 
         feat = [_sanitize(x) for x in base_vals_f] + [_sanitize(x) for x in v3_f]
-        if all(x is not None for x in feat):
+        if ctx is not None:
+            own_ret24 = (entry / c[i - bars_24] - 1) if i >= bars_24 else None
+            ctx_f = _leader_feats(ctx, "BTC", candles[i]["ts"], own_ret24,
+                                  want_rel=True)          # 5 + rel_ret24 = 6
+            eth_f = _leader_feats(ctx, "ETH", candles[i]["ts"], own_ret24,
+                                  want_rel=False)         # 5
+            ctx_f.append(eth_f[0])                        # ctx_eth_ret24
+            j4 = i // bars_per_4h
+            slope4 = ma4_slope[j4] if (ma4_slope and j4 < len(ma4_slope)) else None
+            ctx_f.append(slope4)                          # ctx_ma_slope_4h
+            feat = feat + [_sanitize(x) for x in ctx_f]   # 共 8 个 ctx 特征
+        # 核心（base+v3）必须完整；ctx 允许缺失（如 2025 前无 ETH 数据），
+        # None 在 fit 时转 NaN 由 LightGBM 原生处理
+        n_core = len(BASE_FEATURES) + len(V3_FEATURES)
+        if all(x is not None for x in feat[:n_core]):
             if sym_id is not None:
                 feat = feat + [float(sym_id)]
             samples.append({

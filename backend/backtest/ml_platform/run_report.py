@@ -67,8 +67,27 @@ def main() -> int:
     ap.add_argument("--embargo", type=int, default=0)
     ap.add_argument("--min-frac", type=float, default=0.3)
     ap.add_argument("--model", default="lgbm_meta", choices=list(MODEL_POOL))
+    ap.add_argument("--ctx", action="store_true",
+                    help="启用跨品种上下文特征（BTC/ETH 领先者状态+相对强弱+4h 趋势）")
     ap.add_argument("--fee", type=float, default=0.0005)
     args = ap.parse_args()
+    exit_cfg = {"tp1_pct": args.tp1, "tp1_ratio": args.tp1_ratio,
+                "sl_mode": args.sl_mode, "sl_pct": args.sl_pct,
+                "trail_with_st": bool(args.trail)}
+
+    # 领先者数据（--ctx 时一次性载入，全部品种共用）
+    leaders = None
+    if args.ctx:
+        leaders = {}
+        for lsym in mf.LEADERS:
+            try:
+                leaders[lsym] = mf.load_candles(lsym, args.tf)[1]
+                print(f"  领先者 {lsym}: {len(leaders[lsym])} 根")
+            except FileNotFoundError as e:
+                print(f"  领先者 {lsym} 缺数据，对应特征将为 NaN: {e}")
+        if not leaders:
+            print("--ctx 无任何领先者数据，中止")
+            return 2
 
     exit_cfg = {"tp1_pct": args.tp1, "tp1_ratio": args.tp1_ratio,
                 "sl_mode": args.sl_mode, "sl_pct": args.sl_pct,
@@ -84,20 +103,26 @@ def main() -> int:
         print(f"[1/4] 池化模式：{len(syms)} 个品种 ...")
         for k, sym in enumerate(syms):
             try:
-                path, candles = mf.load_candles(sym, args.tf)
+                if leaders and sym in leaders:
+                    path = None
+                    candles = leaders[sym]
+                else:
+                    path, candles = mf.load_candles(sym, args.tf)
             except FileNotFoundError as e:
                 print(f"      跳过 {sym}: {e}")
                 continue
             try:
                 ds_k = mf.build_dataset(candles, args.periods, args.mult,
                                         exit_cfg, fee_rate=args.fee,
-                                        sym_id=len(sym_names))
+                                        sym_id=len(sym_names), tf=args.tf,
+                                        leaders=leaders)
             except ValueError as e:
                 print(f"      跳过 {sym}: {e}")
                 continue
             samples += ds_k["samples"]
             sym_names.append(sym)
-            data_files.append(path)
+            if path:
+                data_files.append(path)
             ls_k = ds_k["label_stats"]
             per_sym_stats.append({
                 "symbol": sym, "n": ls_k["n"], "win": ls_k["win"],
@@ -116,9 +141,11 @@ def main() -> int:
                   "ret_sum_pct": round(sum(s["pnl_pct"] for s in samples), 2)},
               "engine_summary": None}
         sym_display = "+".join(sym_names)
-        feature_names = mf.FEATURE_NAMES + ["sym_id"]
-        feature_set = mf.POOLED_FEATURE_SET
-        data_file = data_files[0]
+        feature_names = (mf.FEATURE_NAMES + (mf.CTX_FEATURES if args.ctx else [])
+                         + ["sym_id"])
+        feature_set = (mf.POOLED_CTX_FEATURE_SET if args.ctx
+                       else mf.POOLED_FEATURE_SET)
+        data_file = data_files[0] if data_files else "pooled"
         ls = ds["label_stats"]
         print(f"      合计 {ls['n']} 样本（胜率 "
               f"{ls['win'] / ls['n'] * 100:.1f}%）")
@@ -129,10 +156,10 @@ def main() -> int:
 
         print(f"[2/4] 构建数据集（ST {args.periods}×{args.mult}，出场 {exit_cfg}）...")
         ds = mf.build_dataset(candles, args.periods, args.mult, exit_cfg,
-                              fee_rate=args.fee)
+                              fee_rate=args.fee, tf=args.tf, leaders=leaders)
         sym_display = args.sym
-        feature_names = mf.FEATURE_NAMES
-        feature_set = mf.FEATURE_SET
+        feature_names = mf.FEATURE_NAMES + (mf.CTX_FEATURES if args.ctx else [])
+        feature_set = mf.CTX_FEATURE_SET if args.ctx else mf.FEATURE_SET
         ls = ds["label_stats"]
         print(f"      样本 {ls['n']}（盈 {ls['win']} / 亏 {ls['lose']}，胜率 "
               f"{ls['win'] / ls['n'] * 100:.1f}%），标签口径引擎全样本 ret_sum "
