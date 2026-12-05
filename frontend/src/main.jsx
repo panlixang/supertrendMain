@@ -5,7 +5,6 @@ import Layout from './components/Layout';
 import HomePage from './pages/HomePage';
 import ResearchPage from './pages/ResearchPage';
 import PatternPage from './pages/PatternPage';
-import StrategyLearningPage from './pages/StrategyLearningPage';
 import ComboIndicatorPage from './pages/ComboIndicatorPage';
 
 ReactDOM.createRoot(document.getElementById('root')).render(
@@ -16,7 +15,6 @@ ReactDOM.createRoot(document.getElementById('root')).render(
           <Route index element={<HomePage />} />
           <Route path="research" element={<ResearchPage />} />
           <Route path="pattern" element={<PatternPage />} />
-          <Route path="strategy-learning" element={<StrategyLearningPage />} />
 
           <Route path="combo" element={<ComboIndicatorPage />} />
         </Route>

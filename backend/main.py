@@ -24,22 +24,6 @@ from pattern_router import router as pattern_router
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
 
-# 导入机器学习 API（在 logger 定义之后）
-try:
-    from ml_api import ml_router
-    ML_AVAILABLE = True
-except ImportError as e:
-    ML_AVAILABLE = False
-    logger.warning(f"机器学习模块未安装，相关功能将不可用: {e}")
-
-# 策略学习模块（LightGBM / 聚类 / SHAP，依赖缺失时自动降级到 sklearn）
-try:
-    from strategy_learning import sl_router
-    SL_AVAILABLE = True
-except ImportError as e:
-    SL_AVAILABLE = False
-    logger.warning(f"策略学习模块未加载: {e}")
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # 图表品种优先加载，其余交易品种随后 —— 全部就绪后才起实时行情，
@@ -115,17 +99,3 @@ app.add_middleware(
 
 app.include_router(router)
 app.include_router(pattern_router)
-
-# 集成机器学习 API
-if ML_AVAILABLE:
-    app.include_router(ml_router)
-    logger.info("机器学习 API 已启用")
-else:
-    logger.warning("机器学习 API 未启用（缺少依赖）")
-
-# 策略学习 API
-if SL_AVAILABLE:
-    app.include_router(sl_router)
-    logger.info("策略学习 API 已启用")
-else:
-    logger.warning("策略学习 API 未启用")
