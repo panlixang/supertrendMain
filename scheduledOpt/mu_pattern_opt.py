@@ -26,7 +26,8 @@ except Exception:
     pass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BACKEND = os.path.join(HERE, "backend")
+ROOT = os.path.dirname(HERE)
+BACKEND = os.path.join(ROOT, "backend")
 sys.path.insert(0, BACKEND)
 
 from skhynix_pattern_opt import st_of, run_backtest, score  # noqa: E402

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""AVGO 形态识别页参数寻优（15m / 30m / 1h 三周期，三阶段网格）。
+"""ETH 形态识别页参数寻优（15m / 30m / 1h 三周期，三阶段网格）。
 
-口径与 sndk_pattern_opt.py / intc_pattern_opt.py 完全一致：
+口径与 googl_pattern_opt.py / intc_pattern_opt.py / sndk_pattern_opt.py 完全一致：
   - 信号：各周期 ST(periods, mult) 翻转，收盘确认后入场（入场价=信号根收盘）
   - 出场（单档 ExitRules 口径）：
       TP1 达成平 tp1_ratio%，move_sl_to_entry → 保本
@@ -16,7 +16,7 @@
   硬约束 pass: PF_oos>1 & IS>0 & OOS笔数>=8 & 全样本笔数>=15 & 最大回撤<=15%
   软目标 rank: 达标集合内 最大化 全样本收益（OOS 作 tiebreak）
 
-数据：本地 JSON（backend/backtest/data/AVGO_2026_{15m,30m,1H}.json，2026-04-29 ~ 2026-11-30）。
+数据：本地 JSON（backend/backtest/data/ETH_2025_2026_{15m,30m,1H}.json，2024-12-30 ~ 2026-11-30）。
 """
 import os, sys, json, datetime as dt
 
@@ -26,18 +26,19 @@ except Exception:
     pass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BACKEND = os.path.join(HERE, "backend")
+ROOT = os.path.dirname(HERE)
+BACKEND = os.path.join(ROOT, "backend")
 sys.path.insert(0, BACKEND)
 
 from skhynix_pattern_opt import st_of, run_backtest, score  # noqa: E402
 
-SYM = "AVGO"
+SYM = "ETH"
 DATA_DIR = os.path.join(BACKEND, "backtest", "data")
-JSON_FILE = {"15m": "AVGO_2026_15m.json", "30m": "AVGO_2026_30m.json", "1h": "AVGO_2026_1H.json"}
+JSON_FILE = {"15m": "ETH_2025_2026_15m.json", "30m": "ETH_2025_2026_30m.json", "1h": "ETH_2025_2026_1H.json"}
 FEE = 0.001          # 每笔往返
 IS_FRAC = 0.70       # 前70%样本内 / 后30%样本外
 
-# ── 每周期网格（与 SNDK/INTC 完全一致）─────────────────────
+# ── 每周期网格（与 SNDK/INTC/GOOGL 完全一致）────────────────
 TF_CFG = {
     "15m": dict(
         st=[(p, m) for p in (8, 12, 15, 20, 24) for m in (3.0, 4.0, 5.0, 6.0)],
@@ -51,7 +52,7 @@ TF_CFG = {
     ),
     "1h": dict(
         st=[(p, m) for p in (8, 10, 12, 15, 20) for m in (3.0, 4.0, 5.0, 6.0)],
-        gates=[None] + [(w, t) for w in (120, 240, 480, 720, 1440) for t in (0.85, 0.90, 0.95)],
+        gates=[None] + [(w, t) for w in (120, 240, 480, 720, 1440, 2160) for t in (0.85, 0.90, 0.95)],
         tp=(1.5, 2.0, 2.5, 3.0),
     ),
 }

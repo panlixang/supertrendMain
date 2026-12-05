@@ -3,9 +3,9 @@
 SNDK 形态识别页参数寻优（15m / 30m / 1h 三周期，三阶段网格）。
 
 用法（需有外网的机器，backend 依赖已装好）:
-    cd backend
-    py ../sndk_pattern_opt.py            # 全流程：拉数据入库 + 三周期寻优
-    py ../sndk_pattern_opt.py --selftest # 离线自检（用本地 sndk_2026_1H.json，仅验证脚本跑通）
+    cd scheduledOpt
+    py sndk_pattern_opt.py            # 全流程：拉数据入库 + 三周期寻优
+    py sndk_pattern_opt.py --selftest # 离线自检（用本地 sndk_2026_1H.json，仅验证脚本跑通）
 
 口径 = 形态识别页（PatternPage / pattern_trade.py），与 skhynix_pattern_opt.py 一致：
   - 信号：各周期 ST(periods, mult, change_atr) 翻转，收盘确认后入场（入场价=信号根收盘）
@@ -31,7 +31,8 @@ except Exception:
     pass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BACKEND = os.path.join(HERE, "backend")
+ROOT = os.path.dirname(HERE)
+BACKEND = os.path.join(ROOT, "backend")
 sys.path.insert(0, BACKEND)
 # backend/*.py 已被 2026-11-30『数据保存』提交移除；indicators.py 从 git 历史提取到 _sndk_dep
 sys.path.insert(0, os.path.join(HERE, "_sndk_dep"))
@@ -158,7 +159,7 @@ def fetch_tf(tf, limit):
 
 def load_local_1h():
     """本地 sndk_2026_1H.json（2026-09-04 ~ 10-15），补 1h 早期历史。"""
-    f = os.path.join(HERE, "backend", "backtest", "SNDK", "sndk_2026_1H.json")
+    f = os.path.join(ROOT, "backend", "backtest", "SNDK", "sndk_2026_1H.json")
     try:
         bars = json.load(open(f, encoding="utf-8"))
         return [{"ts": b["ts"], "o": b["o"], "h": b["h"], "l": b["l"], "c": b["c"]}

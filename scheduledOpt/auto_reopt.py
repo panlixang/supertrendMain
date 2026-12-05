@@ -14,11 +14,11 @@
   5. 对比 43 服务器线上配置, 有差异的品种标 ⚠️ 需调整并列出差异字段。
 
 用法:
-  py auto_reopt.py                 # 由计划任务调用, 非执行日自动退出
-  py auto_reopt.py --force         # 手动立即执行（忽略日期闸门）
-  py auto_reopt.py --skip-fetch    # 跳过 OKX 补数据
-  py auto_reopt.py --no-43         # 跳过线上对比
-  py auto_reopt.py --selftest      # 用根目录已有 *_opt_run.log 测试解析与报告, 不跑寻优
+  py scheduledOpt/auto_reopt.py                 # 由计划任务调用, 非执行日自动退出
+  py scheduledOpt/auto_reopt.py --force         # 手动立即执行（忽略日期闸门）
+  py scheduledOpt/auto_reopt.py --skip-fetch    # 跳过 OKX 补数据
+  py scheduledOpt/auto_reopt.py --no-43         # 跳过线上对比
+  py scheduledOpt/auto_reopt.py --selftest      # 用根目录已有 *_opt_run.log 测试解析与报告, 不跑寻优
 """
 import os
 import sys
@@ -36,9 +36,10 @@ except Exception:
     pass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PARAMS_DIR = os.path.join(HERE, "backend", "backtest", "params")
+ROOT = os.path.dirname(HERE)
+PARAMS_DIR = os.path.join(ROOT, "backend", "backtest", "params")
 RUNLOG_DIR = os.path.join(PARAMS_DIR, "run_logs")
-DATA_DIR = os.path.join(HERE, "backend", "backtest", "data")
+DATA_DIR = os.path.join(ROOT, "backend", "backtest", "data")
 HOST43 = os.environ.get("HOST43", "http://43.108.10.84:5174")
 OKX_PROXY = os.environ.get("OKX_PROXY", "http://127.0.0.1:10808")
 RUN_MONTHS = (1, 3, 5, 7, 9, 11)

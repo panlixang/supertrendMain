@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""INTC 形态识别页参数寻优（15m / 30m / 1h 三周期，三阶段网格）。
+"""SPCX 形态识别页参数寻优（15m / 30m / 1h 三周期，三阶段网格）。
 
-口径与 sndk_pattern_opt.py / skhynix_pattern_opt.py 完全一致：
+口径与 sndk_pattern_opt.py / intc_pattern_opt.py 完全一致：
   - 信号：各周期 ST(periods, mult) 翻转，收盘确认后入场（入场价=信号根收盘）
   - 出场（单档 ExitRules 口径）：
       TP1 达成平 tp1_ratio%，move_sl_to_entry → 保本
@@ -16,7 +16,7 @@
   硬约束 pass: PF_oos>1 & IS>0 & OOS笔数>=8 & 全样本笔数>=15 & 最大回撤<=15%
   软目标 rank: 达标集合内 最大化 全样本收益（OOS 作 tiebreak）
 
-数据：本地 JSON（backend/backtest/data/INTC_2026_{15m,30m,1H}.json，2026-02-26 ~ 2026-11-30）。
+数据：本地 JSON（backend/backtest/data/SPCX_2026_{15m,30m,1H}.json，2026-05-07 ~ 2026-11-30（2026-06-02 有重定基断崖，已自动复权））。
 """
 import os, sys, json, datetime as dt
 
@@ -26,32 +26,31 @@ except Exception:
     pass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BACKEND = os.path.join(HERE, "backend")
+ROOT = os.path.dirname(HERE)
+BACKEND = os.path.join(ROOT, "backend")
 sys.path.insert(0, BACKEND)
 
 from skhynix_pattern_opt import st_of, run_backtest, score  # noqa: E402
 
+SYM = "SPCX"
 DATA_DIR = os.path.join(BACKEND, "backtest", "data")
-JSON_FILE = {"15m": "INTC_2026_15m.json", "30m": "INTC_2026_30m.json", "1h": "INTC_2026_1H.json"}
+JSON_FILE = {"15m": "SPCX_2026_15m.json", "30m": "SPCX_2026_30m.json", "1h": "SPCX_2026_1H.json"}
 FEE = 0.001          # 每笔往返
 IS_FRAC = 0.70       # 前70%样本内 / 后30%样本外
 
-# ── 每周期网格（与 SNDK 完全一致）──────────────────────────
+# ── 每周期网格（与 SNDK/INTC 完全一致）─────────────────────
 TF_CFG = {
     "15m": dict(
-        fetch=6000,
         st=[(p, m) for p in (8, 12, 15, 20, 24) for m in (3.0, 4.0, 5.0, 6.0)],
         gates=[None] + [(w, t) for w in (480, 960, 1920, 3840) for t in (0.85, 0.90, 0.95)],
         tp=(1.0, 1.5, 2.0, 2.5, 3.0),
     ),
     "30m": dict(
-        fetch=5000,
         st=[(p, m) for p in (8, 12, 15, 20, 24) for m in (3.0, 4.0, 5.0, 6.0)],
         gates=[None] + [(w, t) for w in (240, 480, 960, 1920) for t in (0.85, 0.90, 0.95)],
         tp=(1.0, 1.5, 2.0, 2.5, 3.0),
     ),
     "1h": dict(
-        fetch=4000,
         st=[(p, m) for p in (8, 10, 12, 15, 20) for m in (3.0, 4.0, 5.0, 6.0)],
         gates=[None] + [(w, t) for w in (120, 240, 480, 720, 1440) for t in (0.85, 0.90, 0.95)],
         tp=(1.5, 2.0, 2.5, 3.0),
@@ -143,7 +142,7 @@ def opt_tf(tf):
             continue
         _seen_g.add((wcapped, gate[1]))
         gates.append(gate)
-    print(f"\n===== INTC {tf}  {n} 根  {fmt(bars[0]['ts'])} ~ {fmt(bars[-1]['ts'])} =====")
+    print(f"\n===== {SYM} {tf}  {n} 根  {fmt(bars[0]['ts'])} ~ {fmt(bars[-1]['ts'])} =====")
     print(f"IS/OOS 分界={fmt(is_end_ts)}  fee={FEE*100:.1f}%/笔  闸门窗口上限={gate_cap}")
 
     # 阶段1：ST 网格（线上出场参数，无闸门）
@@ -204,7 +203,7 @@ def opt_tf(tf):
               f"sl={cfgx['sl_mode']}{cfgx['sl_pct']:g}%  {line(*mm)}")
 
     k_best, cfg_best, m_best = e_res[0]
-    print(f"\n>>> INTC {tf} 推荐: ST {p}x{m:g}  gate={gname}  "
+    print(f"\n>>> {SYM} {tf} 推荐: ST {p}x{m:g}  gate={gname}  "
           f"TP1 {cfg_best['tp1_pct']:g}%/{cfg_best['tp1_ratio']:g}%  "
           f"sl={cfg_best['sl_mode']} {cfg_best['sl_pct']:g}%  "
           f"move_sl_to_entry=True trail_with_st=True")

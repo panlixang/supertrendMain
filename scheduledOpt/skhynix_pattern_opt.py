@@ -3,8 +3,8 @@
 SKHYNIX 形态识别页参数寻优（一键：拉数据入库 + 三阶段网格）。
 
 用法（需有外网的机器，backend 依赖已装好）:
-    cd backend
-    py ../skhynix_pattern_opt.py
+    cd scheduledOpt
+    py skhynix_pattern_opt.py
 
 口径 = 形态识别页（PatternPage / pattern_trade.py）：
   - 信号：1h ST(periods, mult, change_atr) 翻转，收盘确认后入场（入场价=信号根收盘）
@@ -31,7 +31,8 @@ except Exception:
     pass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BACKEND = os.path.join(HERE, "backend")
+ROOT = os.path.dirname(HERE)
+BACKEND = os.path.join(ROOT, "backend")
 sys.path.insert(0, BACKEND)
 # backend/*.py 已在『数据保存』提交移除；indicators/history 从 git 历史提取到 _sndk_dep
 sys.path.insert(0, os.path.join(HERE, "_sndk_dep"))
