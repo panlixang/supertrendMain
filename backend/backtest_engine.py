@@ -115,6 +115,8 @@ def run_backtest(
     v3_filter: bool = False,
     v3_min_score: float = 0.0,
     block_if: Callable[[int], bool] | None = None,
+    signals: list[dict] | None = None,
+    trend_line: list[float | None] | None = None,
 ) -> dict:
     """block_if: 传入 bar 的 ts(ms)，返回 True = **禁止在该根开新仓**。
 
@@ -122,25 +124,47 @@ def run_backtest(
     executor.on_signal：反向信号先无条件平掉手上的仓，再判闸门要不要开新仓）。
     否则遇到休市日信号，仓位会被无限期挂住，回测结果失真。
     典型用法：周末休市不开单 block_if=lambda ts: et_weekday(ts) >= 5。
+
+    signals / trend_line（通用策略接入）：
+      signals    = [{"ts": ms, "side": 1|-1}, ...] 外部入场信号；传入后
+                   不再内部计算 ST 翻转，flip_at 由它构建，闸门类参数不生效
+      trend_line = 与 candles 等长的止损线序列（如 ST 线）；None 且
+                   signals 非 None 时无跟踪止损，靠 exit_rules 的 pct 止损
+    不传 signals 时行为与改造前逐字一致。
     """
     periods = p.get("periods", 15)
     if len(candles) < periods + 5:
         return {"error": "K线不足，无法回测"}
 
-    st = super_trend(
-        [c["o"] for c in candles], [c["h"] for c in candles],
-        [c["l"] for c in candles], [c["c"] for c in candles],
-        periods=periods, multiplier=p.get("multiplier", 9.1),
-        src=p.get("src", "hl2"), change_atr=p.get("change_atr", True),
-    )
-    if not st.get("flips"):
-        return {"error": "该区间内无翻转信号（可调小 ATR 倍数或加长区间）"}
+    generic = signals is not None
+    n = len(candles)
+    if generic:
+        # 通用路径：合成空 ST 结构，让下游 st_line/atr 取值自然退化
+        st = {"flips": [], "trend": [None] * n, "up": [None] * n,
+              "dn": [None] * n, "atr": [None] * n}
+        flip_at = {}
+        idx_by_ts = {c["ts"]: k for k, c in enumerate(candles)}
+        for s in signals:
+            k = idx_by_ts.get(s["ts"])
+            if k is not None:
+                flip_at[k] = "buy" if s["side"] > 0 else "sell"
+        if not flip_at:
+            return {"error": "外部信号与 K 线时间戳无交集"}
+    else:
+        st = super_trend(
+            [c["o"] for c in candles], [c["h"] for c in candles],
+            [c["l"] for c in candles], [c["c"] for c in candles],
+            periods=periods, multiplier=p.get("multiplier", 9.1),
+            src=p.get("src", "hl2"), change_atr=p.get("change_atr", True),
+        )
+        if not st.get("flips"):
+            return {"error": "该区间内无翻转信号（可调小 ATR 倍数或加长区间）"}
+        flip_at = {f["i"]: f["type"] for f in st["flips"]}
 
-    biases = _bias_series(candles, p) if bias_filter else []
-    flip_at = {f["i"]: f["type"] for f in st["flips"]}
+    biases = _bias_series(candles, p) if (bias_filter and not generic) else []
     trend, up, dn = st["trend"], st["up"], st["dn"]
     sig_by_ts = {}
-    if live_gate or v3_filter:
+    if (live_gate or v3_filter) and not generic:
         if live_gate:
             # 与实盘一致：信号要带 grade（A/B/C），否则打分制里 grade=None 不在
             # allow_grades 会一律 alert_only，回测全被拦成 0 交易
@@ -194,7 +218,12 @@ def run_backtest(
     n_block_rest = 0
 
     def st_line(i: int) -> float | None:
-        """该根的超趋线值，同 feed._st_line：多头取 up、空头取 dn。"""
+        """该根的超趋线值，同 feed._st_line：多头取 up、空头取 dn。
+
+        trend_line 显式传入时优先（通用策略路径，如外部提供止损线）。
+        """
+        if trend_line is not None:
+            return trend_line[i]
         if trend[i] is None:
             return None
         return up[i] if trend[i] == 1 else dn[i]
