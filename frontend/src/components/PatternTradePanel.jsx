@@ -407,7 +407,7 @@ export default function PatternTradePanel({ currentSymbol }) {
           // 表现为「点了预设数字没变」。服务端值一变就重挂，立即反映真实配置。
           <div key={s.symbol + "#" + JSON.stringify([
                   s.exit_mode, s.tp1_pct, s.tp1_ratio, s.sl_pct, s.sl_mode,
-                  s.reverse_close, s.allow_tfs,
+                  s.reverse_close, s.allow_tfs, s.flip_mode,
                   s.st_periods, s.st_multiplier,
                   s.atr_ratio_enabled, s.atr_ratio_threshold, s.atr_ratio_window,
                   s.atr_pctile_gate, s.atr_pctile_max, s.atr_pctile_window,
@@ -733,6 +733,21 @@ export default function PatternTradePanel({ currentSymbol }) {
                          onChange={(e) => updateSymbol(s.symbol, { reverse_close: e.target.checked })} />
                   仅反向信号平仓（开启后 TP / 止损 / 保本 / 跟踪全部失效）
                 </label>
+              </div>
+              <div style={{ ...SZ.row, flexWrap: "wrap" }}>
+                <span style={{ color: C.neutral, width: 56 }}>翻转</span>
+                <select
+                  style={{ ...SZ.inp, width: "auto", minWidth: 210 }}
+                  value={s.flip_mode ?? cfg?.flip_mode ?? "reopen"}
+                  title="翻转信号怎么处理：平旧仓+当根反手 = 线上现行口径（回测 reopen）；只平旧仓 = 翻转只用来平仓，下一次翻转才开新仓（回测 close_only，原寻优脚本口径）"
+                  onChange={(e) => updateSymbol(s.symbol, { flip_mode: e.target.value })}
+                >
+                  <option value="reopen">平旧仓 + 当根反手开新仓</option>
+                  <option value="close_only">只平旧仓，等下一次翻转再开</option>
+                </select>
+                <span style={{ fontSize: 10, color: C.neutral }}>
+                  只影响开仓时点，出场规则不变
+                </span>
               </div>
             </div>
             {s.position && <div style={{ fontSize: 11 }}>{fmtPnl(s.position)}</div>}

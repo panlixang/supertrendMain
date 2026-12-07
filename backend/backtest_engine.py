@@ -117,6 +117,7 @@ def run_backtest(
     block_if: Callable[[int], bool] | None = None,
     signals: list[dict] | None = None,
     trend_line: list[float | None] | None = None,
+    flip_mode: str = "reopen",
 ) -> dict:
     """block_if: 传入 bar 的 ts(ms)，返回 True = **禁止在该根开新仓**。
 
@@ -130,6 +131,10 @@ def run_backtest(
                    不再内部计算 ST 翻转，flip_at 由它构建，闸门类参数不生效
       trend_line = 与 candles 等长的止损线序列（如 ST 线）；None 且
                    signals 非 None 时无跟踪止损，靠 exit_rules 的 pct 止损
+    flip_mode: 翻转处理口径
+      "reopen"     = 翻转当根平旧仓 + 过闸门即反手开新仓（线上现行语义）
+      "close_only" = 翻转当根只平旧仓，不当根反手，等下一次翻转再开仓
+                     （原寻优脚本的单方向口径：一次翻转只用来平仓）
     不传 signals 时行为与改造前逐字一致。
     """
     periods = p.get("periods", 15)
@@ -207,6 +212,7 @@ def run_backtest(
 
     equity = init_cash       # 已实现权益（现金）
     pos: position.Position | None = None
+    skip_flip = False        # close_only：下一根翻转只出场（由开仓那根置位）
     cur: dict | None = None  # 当前这笔的累计记录（一笔可能分多次离场）
     trades: list[dict] = []
     curve: list[dict] = []
@@ -544,7 +550,13 @@ def run_backtest(
                     n_rev += 1
                     close_part(i, price, pos.qty, "反向信号")
 
-            if pos is None and not (typ == "sell" and not allow_short):
+            # close_only（原寻优脚本口径）：每一笔开仓之后紧跟的那根翻转只做平仓，
+            # 当根不反手；下一根翻转才重新开仓。持仓中途被止损也照样占用这次翻转名额，
+            # 与旧引擎 pending 记账一致（否则交易集合会对不上）。
+            skip_open = False
+            if flip_mode == "close_only" and skip_flip:
+                skip_flip, skip_open = False, True
+            if pos is None and not skip_open and not (typ == "sell" and not allow_short):
                 # 高周期方向同向过滤（可选）：只看开仓，反向仓照常先平。
                 d = None
                 if trend_align is not None:
@@ -553,6 +565,8 @@ def run_backtest(
                                         or (d == -1 and typ == "sell"))
                 if gate_ok and aligned:
                     open_pos(i, price, typ, profile, size_mul)
+                    if pos is not None and flip_mode == "close_only":
+                        skip_flip = True      # 这笔开仓后的下一根翻转只出场
                 elif rest_hit:
                     pass   # 已被休市日/黑名单拦掉，不计入闸门统计（两者互斥）
                 elif aligned and (live_gate or er_min is not None or v3_filter):

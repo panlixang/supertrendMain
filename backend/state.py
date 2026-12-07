@@ -162,6 +162,10 @@ class SymbolTradeConfig:
     move_sl_to_entry:  Optional[bool]  = None
     trail_with_st:     Optional[bool]  = None
     reverse_close:     Optional[bool]  = None   # 反向平仓（None=用 PatternConfig 全局）；True=只按反向信号平仓，TP1/止损全失效
+    # 翻转处理（None=用 PatternConfig 全局）：
+    #   "reopen"     = 翻转当根平旧仓 + 条件满足即反手开新仓（线上现行语义）
+    #   "close_only" = 翻转当根只平旧仓，不当根反手，等下一次翻转再开仓（原寻优脚本口径）
+    flip_mode:         Optional[str]   = None
     # ── 形态识别页 ST 信号参数（品种独立；None=用形态识别页全局默认 10/3.0）──
     st_periods:     Optional[int]   = None
     st_multiplier:  Optional[float] = None

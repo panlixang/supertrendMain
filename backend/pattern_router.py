@@ -40,6 +40,7 @@ class CfgIn(BaseModel):
     move_sl_to_entry: Optional[bool]  = None
     trail_with_st:    Optional[bool]  = None
     reverse_close:    Optional[bool]  = None
+    flip_mode:        Optional[str]   = None   # 全局默认：reopen=平旧仓+当根反手 | close_only=只平旧仓等下次翻转
     exit_mode:        Optional[str]   = None   # 全局档位：multi=三挡 | single=单档
     sl_mode:          Optional[str]   = None   # st=超趋线 | pct=固定百分比真实硬止损
 
@@ -71,6 +72,7 @@ class SymbolIn(BaseModel):
     move_sl_to_entry: Optional[bool]  = None
     trail_with_st:    Optional[bool]  = None
     reverse_close:    Optional[bool]  = None
+    flip_mode:        Optional[str]   = None   # reopen=平旧仓+当根反手 | close_only=只平旧仓等下次翻转
     st_periods:       Optional[int]   = None   # ST ATR 周期（品种独立；空=用默认10）
     st_multiplier:    Optional[float] = None   # ST Factor（品种独立；空=用默认3.0）
     atr_ratio_enabled:   Optional[bool]  = None
@@ -112,6 +114,7 @@ def _symbols_view() -> list[dict]:
             "sl_mode": sc.sl_mode,
             "move_sl_to_entry": sc.move_sl_to_entry,
             "trail_with_st": sc.trail_with_st, "reverse_close": sc.reverse_close,
+            "flip_mode": getattr(sc, "flip_mode", None),
             "st_periods": sc.st_periods,
             "st_multiplier": sc.st_multiplier,
             "atr_ratio_enabled": sc.atr_ratio_enabled,
