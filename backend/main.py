@@ -21,6 +21,7 @@ import trade
 import pattern_trade
 from pattern_router import router as pattern_router
 from ai_learn import router as ai_learn_router
+from market_research import router as research_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
@@ -101,3 +102,4 @@ app.add_middleware(
 app.include_router(router)
 app.include_router(pattern_router)
 app.include_router(ai_learn_router)
+app.include_router(research_router)

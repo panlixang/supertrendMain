@@ -4,6 +4,7 @@ import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import Layout from './components/Layout';
 import HomePage from './pages/HomePage';
 import PatternPage from './pages/PatternPage';
+import MarketResearch from './pages/MarketResearch';
 import AiLearnPage from './pages/AiLearnPage';
 import ComboIndicatorPage from './pages/ComboIndicatorPage';
 
@@ -14,6 +15,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         <Route path="/" element={<Layout />}>
           <Route index element={<HomePage />} />
           <Route path="pattern" element={<PatternPage />} />
+          <Route path="market-research" element={<MarketResearch />} />
           <Route path="ai-learn" element={<AiLearnPage />} />
 
           <Route path="combo" element={<ComboIndicatorPage />} />
