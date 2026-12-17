@@ -1,6 +1,8 @@
+import asyncio
 import unittest
 from unittest.mock import AsyncMock, patch
 
+from creds import Creds
 from pattern_trade import PatternTrader, SymbolTradeConfig
 from position import Position
 
@@ -41,7 +43,8 @@ class PatternFlipTest(unittest.IsolatedAsyncioTestCase):
         with patch("pattern_trade.time.time", return_value=self.start / 1000 + seconds):
             await self.trader._tick_symbol(self.symbol, self.sc)
 
-    async def close(self, reason, price):
+    async def close(self, reason, price, *, expected_position):
+        self.assertIs(self.store.position, expected_position)
         self.store.position = None
         return {"ok": True}
 
@@ -112,3 +115,65 @@ class PatternFlipTest(unittest.IsolatedAsyncioTestCase):
         self.bars[-1]["confirm"] = True
         await self.tick(1801)
         self.ex.on_signal.assert_awaited_once()
+
+    async def test_reopen_waits_for_close_and_flat_position(self):
+        self.sc.flip_mode = "reopen"
+        self.trader.cfg.confirm_close = False
+        await self.tick(60)
+        self.ex.close_manual.assert_not_awaited()
+        self.bars[-1]["confirm"] = True
+        self.bars.append(self.bar(1, 110, False))
+        self.positions.side_effect = [
+            {"ok": True, "data": [{"instId": self.symbol, "pos": "1"}]},
+            {"ok": True, "data": []},
+        ]
+        await self.tick(1801)
+        self.ex.close_manual.assert_awaited_once()
+        self.ex.on_signal.assert_not_awaited()
+        await self.tick(1820)
+        await self.tick(1840)
+        self.ex.on_signal.assert_awaited_once()
+        self.assertEqual(self.ex.on_signal.await_args.args[0]["type"], "sell")
+
+    async def test_fifteen_symbols_can_submit_orders_on_the_same_bar(self):
+        symbols = [f"MOCK{i}-USDT-SWAP" for i in range(15)]
+        self.trader.symbols = {
+            sym: SymbolTradeConfig(symbol=sym, enabled=True, exit_mode="single",
+                                   allow_tfs=["30m"])
+            for sym in symbols
+        }
+        self.trader._sync()
+        self.trader.current_creds = lambda: Creds(api_key="test", api_secret="test",
+                                                  passphrase="test")
+        self.bars[-1]["confirm"] = True
+        for sym in symbols:
+            self.trader._last_flip[sym, "30m"] = self.start - self.interval
+            ex = self.trader.executors[sym]
+            ex._ensure_leverage = AsyncMock()
+            ex._record = AsyncMock(side_effect=lambda result, extra: result)
+            ex._push_position = AsyncMock()
+            ex._verify_open_fill = AsyncMock()
+
+        active = peak = 0
+        order_ids = set()
+
+        async def place_order(symbol, side, price, *, client_oid, **kwargs):
+            nonlocal active, peak
+            self.assertNotIn(client_oid, order_ids)
+            self.assertLessEqual(len(client_oid), 32)
+            order_ids.add(client_oid)
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0)
+            active -= 1
+            return {"ok": True, "symbol": symbol, "qty": 1, "price": price,
+                    "ts": self.start + self.interval}
+
+        with patch("pattern_trade.time.time", return_value=(self.start+self.interval)/1000+1), \
+             patch("pattern_trade.trade.cancel_pending", new=AsyncMock(return_value={})), \
+             patch("pattern_trade.trade.place_order", side_effect=place_order):
+            await self.trader._tick()
+            await self.trader._tick()
+        self.assertEqual(len(order_ids), 15)
+        self.assertEqual(peak, 4)
+        self.assertTrue(all(self.trader.stores[sym].position for sym in symbols))

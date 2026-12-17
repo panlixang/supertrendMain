@@ -12,8 +12,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import time
+from uuid import uuid4
 
 import position
 import regime
@@ -290,7 +292,8 @@ class Executor:
 
         # 半仓减半逻辑已移除 (用户要求所有信号按配置保证金全额开仓, 即 fixed 80U 全仓)
 
-        # clientOid 需要包含 profile 和 side，避免同一时刻 normal/quick 或多空信号冲突
+        # 交易所按账户检查订单号。同根 K 线的多个品种也必须使用不同编号。
+        symbol_id = hashlib.blake2s(symbol.upper().encode(), digest_size=5).hexdigest()
         profile_code = "n" if profile == "normal" else "q"
         side_code = "b" if side == "buy" else "s"
         r = await trade.place_order(
@@ -298,7 +301,7 @@ class Executor:
             margin_usdt=margin, leverage=cfg.leverage,
             category=cfg.category, mgn_mode=cfg.margin_mode,
             order_type="ioc",
-            client_oid=f"o{sig['tf']}{profile_code}{side_code}{sig['ts']}",
+            client_oid=f"o{symbol_id}{sig['tf']}{profile_code}{side_code}{sig['ts']}",
             sim=cfg.paper,
             ref_price=last,
             wait_fill=True,
@@ -671,7 +674,7 @@ class Executor:
             pos.symbol, side, None, sz=qty,
             category=self.cfg.category, mgn_mode=self.cfg.margin_mode,
             order_type="market", reduce_only=True,
-            client_oid=f"c{int(time.time()*1000)}",
+            client_oid=f"c{uuid4().hex[:31]}",
             sim=self.cfg.paper,
             ref_price=price or self.store.ticker.last,
         )
@@ -696,7 +699,10 @@ class Executor:
         if changed:
             await self._push_position()
 
-    async def close_manual(self, reason: str = "手动平仓", price: float | None = None) -> dict:
+    async def close_manual(self, reason: str = "手动平仓", price: float | None = None,
+                           *, expected_position=None) -> dict:
         async with self._lock:
             pos = self.store.position
+            if expected_position is not None and pos is not expected_position:
+                return {"ok": False, "error": "目标持仓已变更"}
             return await self._close(pos, reason, price or self.store.ticker.last or (pos.entry if pos else None))

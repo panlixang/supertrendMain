@@ -766,10 +766,10 @@ export default function PatternTradePanel({ currentSymbol, onSignalConfigChange 
                 <select
                   style={{ ...SZ.inp, width: "auto", minWidth: 210 }}
                   value={s.flip_mode ?? cfg?.flip_mode ?? "reopen"}
-                  title="盘中平仓模式下，原信号 K 线收盘时方向仍成立、旧仓已平且通过开仓过滤，才开反向仓。"
+                  title="收盘模式等 ST 反向信号收盘确认后再平旧仓。盘中模式先平旧仓，再等同一根 K 线收盘确认。两种模式都在确认旧仓已平且通过开仓过滤后开反向仓。"
                   onChange={(e) => updateSymbol(s.symbol, { flip_mode: e.target.value })}
                 >
-                  <option value="reopen">平旧仓 + 当根反手开新仓</option>
+                  <option value="reopen">收盘确认再平旧仓并开新仓</option>
                   <option value="close_only">盘中反向平仓，收盘确认再开</option>
                 </select>
                 <span style={{ fontSize: 10, color: C.neutral }}>

@@ -48,6 +48,7 @@ ALL_TFS = ["15m", "30m", "1h", "4h", "1d"]
 
 # 各周期 K 线时长（秒），用于"收盘确认"判断
 TF_SEC = {"15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1d": 86400}
+SYMBOL_POLL_CONCURRENCY = 4
 
 # ER20 = 最近 20 段价格变化；efficiency_ratio 的 window 是收盘根数（段数 + 1）
 ER20_WINDOW = 21
@@ -799,13 +800,14 @@ class PatternTrader:
         except Exception as e:
             logger.error(f"[形态接管] 启动接管异常: {e}")
         while self._running:
+            started = time.monotonic()
             try:
                 await self._tick()
             except asyncio.CancelledError:
                 raise
             except Exception as e:
                 logger.error(f"[形态下单] 轮询异常: {e}")
-            await asyncio.sleep(max(5, self.cfg.poll_sec))
+            await asyncio.sleep(max(0, max(5, self.cfg.poll_sec) - (time.monotonic() - started)))
 
     def stop(self):
         self._running = False
@@ -854,13 +856,18 @@ class PatternTrader:
         creds.bind(c)  # 配置可能被改过，每次轮询刷新一次
         if not c.configured:
             return
-        for sym, sc in list(self.symbols.items()):
-            if not sc.enabled:
-                continue
-            try:
-                await self._tick_symbol(sym, sc)
-            except Exception as e:
-                logger.error(f"[形态下单] {sym} 处理失败: {e}")
+        slots = asyncio.Semaphore(SYMBOL_POLL_CONCURRENCY)
+
+        async def poll(sym, sc):
+            async with slots:
+                if not self.cfg.enabled or not sc.enabled or self.symbols.get(sym) is not sc:
+                    return
+                try:
+                    await self._tick_symbol(sym, sc)
+                except Exception as e:
+                    logger.error(f"[形态下单] {sym} 处理失败: {e}")
+
+        await asyncio.gather(*(poll(sym, sc) for sym, sc in self.symbols.items() if sc.enabled))
 
     async def _reconcile_position(self, sym: str) -> bool:
         """本地有仓时与交易所真实持仓对账 —— 用户可能已手动平仓。
@@ -894,12 +901,16 @@ class PatternTrader:
         v = str(v).strip().lower()
         return v if v in ("reopen", "close_only") else "reopen"
 
-    async def _close_on_flip_only(self, sym: str, sc, pos) -> bool:
-        """盘中平旧仓，保留信号时间和方向，收盘后用最终行情重新判断入场。"""
+    async def _close_on_flip(self, sym: str, sc, pos, mode: str) -> bool:
+        """按翻转模式平旧仓，保留原信号供收盘后确认入场。"""
         tf = pos.tf
         key = (sym, tf)
-        sig = await self._latest_signal(sym, tf, sc, position=pos)
-        if self.stores[sym].position is not pos:
+        store, executor = self.stores[sym], self.executors[sym]
+        if mode == "close_only":
+            sig = await self._latest_signal(sym, tf, sc, position=pos)
+        else:
+            sig = await self._latest_signal(sym, tf, sc, confirmed=True)
+        if store.position is not pos or self.symbols.get(sym) is not sc:
             return True
         if not sig or not should_close_on_reverse(pos, sig):
             return False
@@ -908,9 +919,13 @@ class PatternTrader:
         # entry_ts 是下单时刻，信号时间是 K 线起点，开仓所在 K 也可能反向。
         if sig["ts"] + TF_SEC[tf] * 1000 <= (pos.entry_ts or 0):
             return False
-        result = await self.executors[sym].close_manual(f"{tf} ST 反向平仓", sig["price"])
-        if result.get("ok") and self.stores[sym].position is None:
-            self._pending_flip[sym] = sig
+        if not self.cfg.enabled or not sc.enabled:
+            return True
+        result = await executor.close_manual(
+            f"{tf} ST 反向平仓", sig["price"], expected_position=pos,
+        )
+        if result.get("ok") and store.position is None:
+            self._pending_flip[sym] = {**sig, "mode": mode}
         return True
 
     async def _confirmed_flip(self, sym, sc, pending):
@@ -953,19 +968,21 @@ class PatternTrader:
         #    用户手动平仓后本地还挂着仓，或本地留着幽灵仓（开仓没真成交），
         #    这两种情况交易所都已无仓，清掉本地状态后本轮继续往下走信号判定，
         #    不再让"本地假持仓"一直挡住新信号（SKHYNIX 曾被这样挡了 33 小时）。
-        if store.position:
-            if await self._reconcile_position(sym):
-                pos = store.position
-                closing = (pos and self._flip_mode(sc) == "close_only"
-                           and await self._close_on_flip_only(sym, sc, pos))
-                if not closing:
+        if store.position and await self._reconcile_position(sym):
+            mode = self._flip_mode(sc)
+            if mode == "reopen" and price:
+                await ex.on_price(price)
+            pos = store.position
+            if pos:
+                closing = await self._close_on_flip(sym, sc, pos, mode)
+                if not closing and mode == "close_only":
                     if price:
                         await ex.on_price(price)
                     return
-                if store.position or sym not in self._pending_flip:
+                if store.position or (closing and sym not in self._pending_flip):
                     return
         pending = self._pending_flip.get(sym)
-        if pending and (self._flip_mode(sc) != "close_only" or pending["tf"] not in sc.allow_tfs):
+        if pending and (self._flip_mode(sc) != pending["mode"] or pending["tf"] not in sc.allow_tfs):
             self._last_flip[sym, pending["tf"]] = pending["ts"]
             self._pending_flip.pop(sym)
             return
@@ -1023,7 +1040,8 @@ class PatternTrader:
                 continue
             if not self._allow_by_er_dir(sc, sig, prev_er):
                 continue
-            if store.position or not sc.enabled or not self.cfg.enabled:
+            if (store.position or self.symbols.get(sym) is not sc
+                    or not sc.enabled or not self.cfg.enabled):
                 return
             self._last_order_at[key] = time.time()
             await ex.on_signal(sig, {"trade": True, "profile": "normal"})
@@ -1045,7 +1063,7 @@ class PatternTrader:
             return 0.0
 
     async def _latest_signal(self, sym: str, tf: str, sc: "SymbolTradeConfig | None" = None,
-                             *, position=None) -> dict | None:
+                             *, position=None, confirmed: bool = False) -> dict | None:
         try:
             cs = await self._kline(sym, tf, 500)
             if position is not None:
@@ -1055,7 +1073,7 @@ class PatternTrader:
                     return sig
                 if sig["ts"] + TF_SEC[tf] * 1000 <= time.time() * 1000:
                     return None
-            if self._flip_mode(sc) == "close_only":
+            if confirmed or self.cfg.confirm_close or self._flip_mode(sc) == "close_only":
                 cutoff = time.time() * 1000 - TF_SEC[tf] * 1000
                 cs = [bar for bar in cs if bar["ts"] <= cutoff and bar.get("confirm", True)]
             return self._signal_from_bars(sym, tf, sc, cs)
