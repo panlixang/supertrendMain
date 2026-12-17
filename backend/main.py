@@ -6,9 +6,12 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from executor import Executor
 from feed import OKXFeed
@@ -103,3 +106,15 @@ app.include_router(router)
 app.include_router(pattern_router)
 app.include_router(ai_learn_router)
 app.include_router(research_router)
+
+frontend_dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+if (frontend_dist / "index.html").is_file() and (frontend_dist / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="frontend-assets")
+
+    @app.get("/", include_in_schema=False)
+    @app.get("/pattern", include_in_schema=False)
+    @app.get("/market-research", include_in_schema=False)
+    @app.get("/ai-learn", include_in_schema=False)
+    @app.get("/combo", include_in_schema=False)
+    async def frontend_index():
+        return FileResponse(frontend_dist / "index.html", headers={"Cache-Control": "no-cache"})
