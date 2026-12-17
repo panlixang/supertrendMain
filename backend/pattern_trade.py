@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 import creds
 import history
 import trade
-from executor import Executor
+from executor import Executor, should_close_on_reverse
 from indicators import ma, super_trend, ta_adx, ta_atr, ta_ema, ta_sma
 from position import ExitRules
 from position_enhanced import EnhancedExitRules
@@ -236,7 +236,7 @@ class PatternConfig:
     reverse_close:    bool  = False  # 反向平仓：True=只按同周期反向信号平仓，TP1/保本/跟踪/硬止损全失效
     # 翻转处理（品种可覆盖）：
     #   "reopen"     = 翻转当根平旧仓 + 条件满足即反手开新仓（线上现行语义，对齐回测 reopen）
-    #   "close_only" = 翻转当根只平旧仓，不当根反手，等下一次翻转再开仓（原寻优脚本口径）
+    #   "close_only" = 盘中反向先平，原信号 K 收盘确认后再开
     flip_mode:        str   = "reopen"
 
 
@@ -296,7 +296,7 @@ class PatternTrader:
         self._last_er20: dict[tuple, float] = {}    # (sym, tf) -> 上一笔 ST 翻转的 ER20
         self._last_order_at: dict[tuple, float] = {}
         self._pos_check: dict[str, float] = {}       # sym -> 上次与交易所对账真实持仓的时间
-        self._skip_next_flip: dict[tuple, bool] = {}  # (sym,tf) -> 开仓后下一根翻转只出场（close_only）
+        self._pending_flip: dict[str, dict] = {}  # 盘中已平仓，等待该根 K 收盘重新验方向
         self._running = False
         self._load_rows = 0       # 上一次加载时 json 里的品种行数
         self._load_bad_rows = 0   # 其中解析失败（被跳过）的行数
@@ -470,6 +470,7 @@ class PatternTrader:
         """按 symbols 建好 store / executor，并刷新每个品种的出场规则。"""
         for sym in list(self.stores):
             if sym not in self.symbols:
+                self._pending_flip.pop(sym, None)
                 self.stores.pop(sym, None)
                 self.executors.pop(sym, None)
         for sym, sc in self.symbols.items():
@@ -886,7 +887,7 @@ class PatternTrader:
         """该品种的翻转处理口径（品种字段优先，回落全局默认）。
 
         "reopen"     = 翻转当根平旧仓 + 条件满足即反手开新仓（线上现行语义）
-        "close_only" = 翻转当根只平旧仓，不当根反手，等下一次翻转再开仓（原寻优脚本口径）
+        "close_only" = 盘中反向先平，原信号 K 收盘确认后再开
         """
         v = (getattr(sc, "flip_mode", None) or getattr(self.cfg, "flip_mode", None)
              or "reopen")
@@ -894,39 +895,54 @@ class PatternTrader:
         return v if v in ("reopen", "close_only") else "reopen"
 
     async def _close_on_flip_only(self, sym: str, sc, pos) -> bool:
-        """close_only 口径：本笔开仓后的第一根翻转只用来平旧仓，不反手。
-
-        返回 True = 这根翻转已消费（平仓完成），调用方应立即返回（不再看新信号）。
-        """
+        """盘中平旧仓，保留信号时间和方向，收盘后用最终行情重新判断入场。"""
         tf = pos.tf
         key = (sym, tf)
-        if not self._skip_next_flip.get(key):
-            return False                      # 不是「开仓后的第一根翻转」，走原逻辑
-        sig = await self._latest_signal(sym, tf, sc)
-        if not sig or sig.get("tf") != tf:
+        sig = await self._latest_signal(sym, tf, sc, position=pos)
+        if self.stores[sym].position is not pos:
+            return True
+        if not sig or not should_close_on_reverse(pos, sig):
             return False
-        # 收盘确认（与开仓口径一致：未收盘的 ST 会随实时价重绘）
-        if self.cfg.confirm_close and \
-                time.time() * 1000 < sig["ts"] + TF_SEC.get(tf, 3600) * 1000:
+        if sig["ts"] <= self._last_flip.get(key, 0):
             return False
-        seen = max(self._last_flip.get(key) or 0, int(getattr(pos, "entry_ts", 0) or 0))
-        if sig["ts"] <= seen:
-            return False                      # 开仓前或已处理过的翻转，不当出场信号
-        want = "long" if sig["type"] == "buy" else "short"
-        if pos.side == want:
-            return False                      # 同向翻转（异常）不平仓
-        # trade=False：只走反向平仓分支，闸门/冷却都不参与，且不会开新仓
-        await self.executors[sym].on_signal(sig, {"trade": False})
-        if self.stores[sym].position is not None:
-            logger.warning(f"[翻转只平仓] {sym} {tf} 平仓未成功，下一轮重试")
+        # entry_ts 是下单时刻，信号时间是 K 线起点，开仓所在 K 也可能反向。
+        if sig["ts"] + TF_SEC[tf] * 1000 <= (pos.entry_ts or 0):
             return False
-        self._last_flip[key] = sig["ts"]
-        if sig.get("er20") is not None:
-            self._last_er20[key] = sig["er20"]
-        self._skip_next_flip[key] = False
-        logger.info(f"[翻转只平仓] {sym} {tf} {sig['type']}：close_only 口径，"
-                    f"平旧仓后等下一次翻转再开")
+        result = await self.executors[sym].close_manual(f"{tf} ST 反向平仓", sig["price"])
+        if result.get("ok") and self.stores[sym].position is None:
+            self._pending_flip[sym] = sig
         return True
+
+    async def _confirmed_flip(self, sym, sc, pending):
+        """返回待确认的已收盘翻转。缺数据时保留等待，信号撤回时消耗该根。"""
+        tf, ts = pending["tf"], pending["ts"]
+        end = ts + TF_SEC[tf] * 1000
+        now = time.time() * 1000
+        if now < end:
+            return None
+        key = (sym, tf)
+        max_age = self.cfg.signal_max_age_sec
+        if max_age and max_age > 0 and now > end + max_age * 1000:
+            self._last_flip[key] = ts
+            self._pending_flip.pop(sym, None)
+            return None
+        bars = await self._kline(sym, tf, 500)
+        closed = [bar for bar in bars if bar["ts"] <= ts]
+        if len(closed) < 50 or closed[-1]["ts"] != ts or not closed[-1].get("confirm", True):
+            return None
+        sig = self._signal_from_bars(sym, tf, sc, closed)
+        if not sig or sig["ts"] != ts or sig["type"] != pending["type"]:
+            self._last_flip[key] = ts
+            self._pending_flip.pop(sym, None)
+            return None
+        real = await trade.get_positions(sym, self.cfg.category, sim=self.cfg.paper)
+        if not real.get("ok") or not isinstance(real.get("data"), list):
+            return None
+        instrument = trade.to_swap(sym) if self.cfg.category == "SWAP" else trade.to_spot(sym)
+        if self.executors[sym]._exchange_qty(real["data"], instrument) > 0:
+            return None
+        self._pending_flip.pop(sym, None)
+        return sig
 
     async def _tick_symbol(self, sym: str, sc: SymbolTradeConfig):
         store, ex = self.stores[sym], self.executors[sym]
@@ -940,15 +956,25 @@ class PatternTrader:
         if store.position:
             if await self._reconcile_position(sym):
                 pos = store.position
-                if pos and self._flip_mode(sc) == "close_only" and \
-                        await self._close_on_flip_only(sym, sc, pos):
+                closing = (pos and self._flip_mode(sc) == "close_only"
+                           and await self._close_on_flip_only(sym, sc, pos))
+                if not closing:
+                    if price:
+                        await ex.on_price(price)
                     return
-                if price:
-                    await ex.on_price(price)  # TP1 分批 / 保本 / 跟踪止损 / 反向平仓
-                return
-        # 2) 无持仓：找允许周期内最新的 ST 翻转
-        for tf in sc.allow_tfs:
-            sig = await self._latest_signal(sym, tf, sc)
+                if store.position or sym not in self._pending_flip:
+                    return
+        pending = self._pending_flip.get(sym)
+        if pending and (self._flip_mode(sc) != "close_only" or pending["tf"] not in sc.allow_tfs):
+            self._last_flip[sym, pending["tf"]] = pending["ts"]
+            self._pending_flip.pop(sym)
+            return
+        # 等待期间只有原周期的同一根 K 能触发反向入场。
+        for tf in ([pending["tf"]] if pending else sc.allow_tfs):
+            if pending:
+                sig = await self._confirmed_flip(sym, sc, pending)
+            else:
+                sig = await self._latest_signal(sym, tf, sc)
             if not sig:
                 continue
             # 收盘确认：只有信号所在那根 K 已收盘才认。
@@ -958,6 +984,8 @@ class PatternTrader:
                     time.time() * 1000 < sig["ts"] + TF_SEC.get(tf, 3600) * 1000:
                 continue
             key = (sym, tf)
+            if sig["ts"] <= self._last_flip.get(key, 0):
+                continue
             # 信号过期护栏：翻转那根 K 收盘太久就作废，只记不补。
             # 幽灵持仓/掉线期间 _last_flip 长时间不更新（持仓非空时本函数在上面就
             # return 了，根本不看新信号），等幽灵清掉后，这根几十小时前的旧翻转会被
@@ -973,25 +1001,15 @@ class PatternTrader:
                     f"[过期信号] {sym} {tf} {sig['type']} 信号 K 已收盘 "
                     f"{(time.time() * 1000 - sig['ts']) / 3600000:.1f}h > 上限，不补单")
                 continue
-            if self._last_flip.get(key) is None:
+            if not pending and self._last_flip.get(key) is None:
                 self._last_flip[key] = sig["ts"]   # 首次仅记录，不给历史信号补单
                 if sig.get("er20") is not None:
                     self._last_er20[key] = sig["er20"]
-                continue
-            if sig["ts"] <= self._last_flip[key]:
                 continue
             prev_er = self._last_er20.get(key)
             self._last_flip[key] = sig["ts"]
             if sig.get("er20") is not None:
                 self._last_er20[key] = sig["er20"]
-            # close_only：上一笔开仓后的第一根翻转只出场，不开新仓。
-            # 持仓中途被止损/止盈平掉的情况也照样占用这次翻转名额 —— 与旧寻优脚本
-            # 的 pending 记账一致，否则「开仓→止损→翻转又开仓」会比回测多开一笔。
-            if self._flip_mode(sc) == "close_only" and self._skip_next_flip.get(key):
-                self._skip_next_flip[key] = False
-                logger.info(f"[翻转只出场] {sym} {tf} {sig['type']}：close_only 口径，"
-                            f"本次翻转不开新仓")
-                continue
             if self.cfg.cooldown_sec > 0:
                 last = self._last_order_at.get(key, 0)
                 if time.time() - last < self.cfg.cooldown_sec:
@@ -1005,18 +1023,18 @@ class PatternTrader:
                 continue
             if not self._allow_by_er_dir(sc, sig, prev_er):
                 continue
+            if store.position or not sc.enabled or not self.cfg.enabled:
+                return
             self._last_order_at[key] = time.time()
-            order = await ex.on_signal(sig, {"trade": True, "profile": "normal"})
-            if order and order.get("ok") and self.stores[sym].position is not None \
-                    and self._flip_mode(sc) == "close_only":
-                # 这笔开仓之后的下一根翻转只出场，不反手
-                self._skip_next_flip[key] = True
+            await ex.on_signal(sig, {"trade": True, "profile": "normal"})
+            if store.position:
+                return
 
     # ── 数据 ──────────────────────────────────────────────────
     async def _kline(self, sym: str, tf: str, limit: int = 500) -> list[dict]:
         kl = await asyncio.to_thread(history.fetch_candles, tf, limit, sym)
-        return [{"ts": c.ts, "o": c.o, "h": c.h, "l": c.l, "c": c.c, "vol": c.vol}
-                for c in (kl or [])]
+        return [{"ts": c.ts, "o": c.o, "h": c.h, "l": c.l, "c": c.c, "vol": c.vol,
+                 "confirm": c.confirm} for c in (kl or [])]
 
     async def _price(self, sym: str) -> float:
         try:
@@ -1026,36 +1044,49 @@ class PatternTrader:
             logger.warning(f"[形态下单] {sym} 取价失败: {e}")
             return 0.0
 
-    async def _latest_signal(self, sym: str, tf: str, sc: "SymbolTradeConfig | None" = None) -> dict | None:
-        """该周期最新一根 SuperTrend 翻转信号（默认参数 10/3.0，可按品种覆盖）。"""
+    async def _latest_signal(self, sym: str, tf: str, sc: "SymbolTradeConfig | None" = None,
+                             *, position=None) -> dict | None:
         try:
             cs = await self._kline(sym, tf, 500)
-            if len(cs) < 50:
-                return None
-            periods, multiplier = st_params_for(sc)
-            st = super_trend(
-                [c["o"] for c in cs], [c["h"] for c in cs],
-                [c["l"] for c in cs], [c["c"] for c in cs],
-                periods=periods, multiplier=multiplier, change_atr=True,
-            )
-            flips = st.get("flips") or []
-            if not flips:
-                return None
-            f = flips[-1]
-            i = f["i"]
-            if i >= len(cs):
-                return None
-            c = cs[i]
-            typ = f["type"]
-            return {
-                "symbol": sym, "tf": tf, "type": typ, "ts": c["ts"],
-                "price": c["c"],
-                "line": (st["up_plot"][i] if typ == "buy" else st["dn_plot"][i]),
-                "er20": efficiency_ratio(cs[:i + 1], ER20_WINDOW),
-            }
+            if position is not None:
+                # 跨收盘轮询时，新 K 的临时翻转可能遮住上一根已确认的反向信号。
+                sig = self._signal_from_bars(sym, tf, sc, cs)
+                if not sig or should_close_on_reverse(position, sig):
+                    return sig
+                if sig["ts"] + TF_SEC[tf] * 1000 <= time.time() * 1000:
+                    return None
+            if self._flip_mode(sc) == "close_only":
+                cutoff = time.time() * 1000 - TF_SEC[tf] * 1000
+                cs = [bar for bar in cs if bar["ts"] <= cutoff and bar.get("confirm", True)]
+            return self._signal_from_bars(sym, tf, sc, cs)
         except Exception as e:
             logger.warning(f"[形态下单] {sym} {tf} 信号计算失败: {e}")
             return None
+
+    def _signal_from_bars(self, sym, tf, sc, cs):
+        if len(cs) < 50:
+            return None
+        periods, multiplier = st_params_for(sc)
+        st = super_trend(
+            [c["o"] for c in cs], [c["h"] for c in cs],
+            [c["l"] for c in cs], [c["c"] for c in cs],
+            periods=periods, multiplier=multiplier, change_atr=True,
+        )
+        flips = st.get("flips") or []
+        if not flips:
+            return None
+        f = flips[-1]
+        i = f["i"]
+        if i >= len(cs):
+            return None
+        c = cs[i]
+        typ = f["type"]
+        return {
+            "symbol": sym, "tf": tf, "type": typ, "ts": c["ts"],
+            "price": c["c"],
+            "line": (st["up_plot"][i] if typ == "buy" else st["dn_plot"][i]),
+            "er20": efficiency_ratio(cs[:i + 1], ER20_WINDOW),
+        }
 
     async def _allow_by_range(self, sym: str, sc: "SymbolTradeConfig", sig: dict) -> bool:
         """True=放行。ATR14/ATR50（可两段）+ ER20 区间闸门（品种独立，默认关）。
