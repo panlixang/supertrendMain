@@ -26,7 +26,7 @@ from history import fetch_candles, load_history
 from indicators import compute, super_trend, ta_sma, ta_adx
 from pattern_recog import recognize as recognize_pattern
 from backtest.signal_filter import SignalFilter
-from state import BIAS_TFS, MAX_SYMBOLS, TF_CONFIG, TFS, state
+from state import BIAS_TFS, Candle, MAX_SYMBOLS, TF_CONFIG, TFS, state
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -144,7 +144,7 @@ async def _pattern_candles(symbol: str, tf: str, limit: int) -> list:
 async def _pattern_impl(symbol: str = "BTCUSDT", base_tf: str = "1h", limit: int = 600,
                        filter_by_regime: bool = False, candles: Optional[list] = None,
                        st_periods: Optional[int] = None,
-                       st_multiplier: Optional[float] = None):
+                       st_multiplier: Optional[float] = None, filter_d: bool = False):
     """形态识别页 + 行情趋势分类：基础周期 SuperTrend 翻转信号 + 六大市场状态判定。
 
     策略：
@@ -156,24 +156,23 @@ async def _pattern_impl(symbol: str = "BTCUSDT", base_tf: str = "1h", limit: int
       v4-exit，避免页面展示与真实下单口径不一致。
 
     filter_by_regime=True 时只保留可交易状态（趋势启动期/运行期/恐慌释放期）的信号。
+    filter_d=True 时只保留 D 估算分不超过 60 的信号。
     candles 可选：直接传入已构造好的 K 线列表（[{ts,o,h,l,c,vol}]），跳过本地库/REST 取数，
       用于「策略学习」等需要超长历史（如 5 年 1h）的场景。
     返回每笔信号的完整行情诊断（regime, confidence, tradeable, metrics）。
     """
-    symbol = (symbol or "BTCUSDT").strip().upper()
-    if candles:
-        base = [{"ts": int(c["ts"]), "o": float(c["o"]), "h": float(c["h"]),
-                "l": float(c["l"]), "c": float(c["c"]), "vol": float(c["vol"])}
-               for c in candles]
-    else:
-        base = await _pattern_candles(symbol, base_tf, limit)
+    symbol = pattern_trade._okx_symbol(symbol or "BTC-USDT") or "BTC-USDT"
+    raw_base = candles or await _pattern_candles(symbol, base_tf, limit)
+    rows = (vars(c) if isinstance(c, Candle) else c for c in raw_base)
+    base = [{"ts": int(c["ts"]), "o": float(c["o"]), "h": float(c["h"]),
+             "l": float(c["l"]), "c": float(c["c"]), "vol": float(c["vol"])}
+            for c in rows]
     if not base:
         return {"symbol": symbol, "base_tf": base_tf, "error": "no_base_candles",
                 "base": None}
 
     # ST 参数：显式传参 > 形态识别页该品种配置 > 全局默认 10/3.0
-    sym_key = pattern_trade._okx_symbol(symbol)
-    sc = pattern_trade.trader.symbols.get(sym_key)
+    sc = pattern_trade.trader.symbols.get(symbol)
     cfg_periods, cfg_multiplier = pattern_trade.st_params_for(sc)
     periods = int(st_periods) if st_periods else cfg_periods
     multiplier = float(st_multiplier) if st_multiplier else cfg_multiplier
@@ -213,7 +212,8 @@ async def _pattern_impl(symbol: str = "BTCUSDT", base_tf: str = "1h", limit: int
     signals = []
     regime_stats = {}  # 统计各状态的信号数量
 
-    for f in flips:
+    d_filter = SignalFilter(strategy="D")
+    for flip_number, f in enumerate(flips):
         i = f["i"]
         if i >= len(bcandles):
             continue
@@ -234,12 +234,22 @@ async def _pattern_impl(symbol: str = "BTCUSDT", base_tf: str = "1h", limit: int
             signal_direction=sd,
         )
 
+        metrics = regime_info["metrics"]
+        # 接口没有原始回测风险字段，用近期 ATR 变动和振幅尖峰估算。
+        d_inputs = {
+            "risk_score": min(75.0, abs(metrics["atr_trend"]) + 10.0 * metrics["volatility_spike"]),
+            "bars_since_flip": i - flip_idx[flip_number - 1] if flip_number else i,
+            "ADX14": adx14_values[i] or 0.0,
+        }
+
         # 统计各状态数量
         regime_key = regime_info["regime"]
         regime_stats[regime_key] = regime_stats.get(regime_key, 0) + 1
 
         # 按行情状态过滤
         if filter_by_regime and not regime_info["tradeable"]:
+            continue
+        if filter_d and d_filter.should_filter(d_inputs):
             continue
 
         signals.append({
@@ -251,7 +261,8 @@ async def _pattern_impl(symbol: str = "BTCUSDT", base_tf: str = "1h", limit: int
             "regime_cn": regime_info["regime_cn"],
             "confidence": round(regime_info["confidence"], 1),
             "tradeable": regime_info["tradeable"],
-            "metrics": regime_info["metrics"],
+            "metrics": metrics,
+            "d_score": float(d_filter.calculate_filter_score(d_inputs)),
         })
 
     return {
@@ -261,9 +272,8 @@ async def _pattern_impl(symbol: str = "BTCUSDT", base_tf: str = "1h", limit: int
         "atr_ratio": {
             "window": atr_ratio_window,
             "enabled": bool(getattr(sc, "atr_ratio_enabled", False)) if sc else False,
-            "threshold": _cfg_float(getattr(sc, "atr_ratio_threshold", None),
-                                    pattern_trade.DEF_ATR_RATIO_THRESHOLD) if sc
-                         else pattern_trade.DEF_ATR_RATIO_THRESHOLD,
+            "threshold": pattern_trade._cfg_float(getattr(sc, "atr_ratio_threshold", None),
+                                                  pattern_trade.DEF_ATR_RATIO_THRESHOLD),
         },
         "base": {
             "tf": base_tf,
@@ -283,7 +293,7 @@ async def _pattern_impl(symbol: str = "BTCUSDT", base_tf: str = "1h", limit: int
 async def get_pattern(symbol: str = "BTCUSDT", base_tf: str = "1h", limit: int = 600,
                      filter_by_regime: bool = False,
                      st_periods: Optional[int] = None,
-                     st_multiplier: Optional[float] = None):
+                      st_multiplier: Optional[float] = None, filter_d: bool = False):
     """形态识别页 + 行情趋势分类：基础周期 SuperTrend 翻转信号 + 六大市场状态判定。
 
     策略：
@@ -294,10 +304,12 @@ async def get_pattern(symbol: str = "BTCUSDT", base_tf: str = "1h", limit: int =
       按 ExitRules 执行）。
 
     filter_by_regime=True 时只保留可交易状态（趋势启动期/运行期/恐慌释放期）的信号。
+    filter_d=True 时只保留 D 估算分不超过 60 的信号。
     返回每笔信号的完整行情诊断（regime, confidence, tradeable, metrics）。
     """
     return await _pattern_impl(symbol=symbol, base_tf=base_tf, limit=limit,
                               filter_by_regime=filter_by_regime,
+                               filter_d=filter_d,
                               st_periods=st_periods, st_multiplier=st_multiplier)
 
 

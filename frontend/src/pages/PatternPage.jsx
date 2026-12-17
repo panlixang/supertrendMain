@@ -1,13 +1,7 @@
 /**
  * 形态识别页（独立新页面，不依赖信号终端/研究页的任何组件或状态）。
  *
- * 主图：基础周期 K 线 + 原始 SuperTrend 信号（ATR 周期10 / factor 3.0，对应 supertrend原始代码.md）作为基础信号。
- * 注意：本页仅使用「原始信号」参数，与首页默认（periods=15, multiplier=9.1）无关。
- * 当 SuperTrend 翻转（出信号）时，用 4h K 线做趋势形态识别：
- *   - 4h 形态方向与信号同向 → 允许下单（绿/红箭头）
- *   - 4h 形态方向相反 → 不下单（灰色 ✕ 箭头）
- *   - 4h 判定「无明显趋势(dir=0)」→ 正常下单（2026-09 起去掉该拦截，回测验证可提收益并降回撤）
- * 副图：4h K 线 + MA20/MA60 + 极值点 + 形态方向色带。
+ * 主图展示基础周期 K 线、按品种配置计算的 ST 翻转信号，以及信号对应的行情分类。
  */
 import { useEffect, useRef, useState } from "react";
 import { createChart, CrosshairMode } from "lightweight-charts";
@@ -61,7 +55,7 @@ function chartOptions(el) {
   };
 }
 
-function drawMain(el, data) {
+function drawMain(el, data, onSignalHover) {
   const chart = createChart(el, chartOptions(el));
   const base = data.base;
   const candles = base.candles;
@@ -117,6 +111,8 @@ function drawMain(el, data) {
   });
   mk.sort((a, b) => a.time - b.time);
   candle.setMarkers(mk);
+  const signalsByTime = new Map(base.signals.map((signal) => [toT(signal.ts), signal]));
+  chart.subscribeCrosshairMove(({ time }) => onSignalHover(signalsByTime.get(time) ?? null));
 
   chart.timeScale().fitContent();
   return chart;
@@ -129,6 +125,8 @@ export default function PatternPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [filterD, setFilterD] = useState(false);
+  const [hoveredSignal, setHoveredSignal] = useState(null);
+  const [refreshCount, setRefreshCount] = useState(0);
 
   const mainRef = useRef(null);
   const charts = useRef({ main: null });
@@ -137,6 +135,7 @@ export default function PatternPage() {
   const load = async (sym, tf) => {
     setLoading(true);
     setError(null);
+    setHoveredSignal(null);
     const id = ++reqId.current;
     try {
       const r = await fetch(`/api/pattern?symbol=${encodeURIComponent(sym)}&base_tf=${tf}${filterD ? "&filter_d=1" : ""}`);
@@ -168,14 +167,16 @@ export default function PatternPage() {
   useEffect(() => {
     load(symbol, baseTf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [symbol, baseTf, filterD]);
+  }, [symbol, baseTf, filterD, refreshCount]);
 
   useEffect(() => {
     if (!data || !data.base) return;
     if (charts.current.main) { charts.current.main.remove(); charts.current.main = null; }
 
     if (mainRef.current) {
-      charts.current.main = drawMain(mainRef.current, data);
+      charts.current.main = drawMain(mainRef.current, data, (signal) => {
+        setHoveredSignal(signal ? { response: data, signal } : null);
+      });
     }
 
     const ro = new ResizeObserver(() => {
@@ -191,6 +192,9 @@ export default function PatternPage() {
   }, [data]);
 
   const sigs = data?.base?.signals || [];
+  const currentSignal = hoveredSignal?.response === data ? hoveredSignal.signal : null;
+  const shownSignal = currentSignal ?? sigs.at(-1);
+  const stParams = data?.st_params;
 
   return (
     <div style={{ display: "flex", height: "100%", minWidth: 0, color: "#e8eaed" }}>
@@ -213,10 +217,9 @@ export default function PatternPage() {
             {BASE_TFS.map((t) => (<option key={t} value={t}>{t}</option>))}
           </select>
         </label>
-        <span style={{ fontSize: 12, color: "#5a6270" }}>出场：tp1 浮盈1.5%平70% → 保本 → 反向信号离场（实盘口径）</span>
         <label style={{ fontSize: 12, color: "#8b93a0", display: "flex", alignItems: "center", gap: 4 }}>
           <input type="checkbox" checked={filterD} onChange={(e) => setFilterD(e.target.checked)} style={{ accentColor: "#00c9a7" }} />
-          D 评分过滤(评分≤60)
+          图表 D 评分过滤（估算分 ≤60）
         </label>
         <button onClick={() => load(symbol, baseTf)} style={btn}>刷新</button>
         {loading && <span style={{ fontSize: 12, color: "#8b93a0" }}>加载中…</span>}
@@ -225,23 +228,30 @@ export default function PatternPage() {
 
       {/* 图例 / 策略统计（与回测同口径） */}
       <div style={{ display: "flex", alignItems: "center", gap: 18, padding: "6px 14px", fontSize: 12, color: "#8b93a0", borderBottom: "1px solid #1e1e1e", flexWrap: "wrap" }}>
-        <span style={{ color: filterD ? C.up : "#5a6270" }}>入场过滤：{filterD ? "D(评分≤60)" : "不过滤(全ST)"}</span>
+        {shownSignal && (
+          <span>{currentSignal ? "当前信号" : "最新信号"} · {shownSignal.regime_cn}
+            {shownSignal.d_score != null && ` · D 估算分 ${shownSignal.d_score.toFixed(1)}`}
+          </span>
+        )}
         <span style={{ marginLeft: "auto" }}>
           信号 <b style={{ color: "#e8eaed" }}>{sigs.length}</b> 笔
-          {filterD && <span style={{ color: C.up }}> · 已按 D 评分过滤</span>}
         </span>
       </div>
 
       {/* 主图（基础周期） */}
       <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
-        <div style={tag("主图 · SuperTrend 翻转信号 10/3.0（" + baseTf + "）")} />
+        {stParams && (
+          <div style={tag}>
+            主图 · SuperTrend 翻转信号 {stParams.periods}/{stParams.multiplier}（{data.base_tf}）
+          </div>
+        )}
         {data?.base?.candles?.length ? <div ref={mainRef} style={{ position: "absolute", inset: 0, padding: 6 }} /> : (
           <Empty err={error} loading={loading} />
         )}
       </div>
       </div>
       {/* 右侧：形态识别页自己的下单面板（与首页不复用同一套配置）*/}
-      <PatternTradePanel currentSymbol={symbol} />
+      <PatternTradePanel currentSymbol={symbol} onSignalConfigChange={() => setRefreshCount((count) => count + 1)} />
     </div>
   );
 }
@@ -258,10 +268,10 @@ const btn = {
   background: "#00c9a7", color: "#000", border: "none", borderRadius: 6,
   padding: "6px 14px", fontSize: 12, fontWeight: 700, cursor: "pointer",
 };
-const tag = (text) => ({
+const tag = {
   position: "absolute", top: 10, left: 14, zIndex: 2, fontSize: 10.5, fontWeight: 700,
   color: "#8b93a0", letterSpacing: 0.3, pointerEvents: "none",
-});
+};
 const Empty = ({ err, loading }) => (
   <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", color: "#5a6270", fontSize: 13, padding: 16, textAlign: "center" }}>
     {loading ? "加载中…" : err || "暂无数据"}

@@ -10,7 +10,7 @@
  *   每个品种的过滤开关（4h 方向 / V3 / ATR14-ATR50 与 ER20 双区间 / ER方向上升下降）+ 止盈止损
  * 出场规则固定用回测验证档（TP1 1.5% 平 70% + 保本 + 跟随 SuperTrend 跟踪）。
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 const C = {
   up: "#00c9a7",
@@ -65,7 +65,7 @@ const postJSON = (url, body) =>
     body: JSON.stringify(body),
   });
 
-export default function PatternTradePanel({ currentSymbol }) {
+export default function PatternTradePanel({ currentSymbol, onSignalConfigChange }) {
   const [cfg, setCfg] = useState(null);
   const [keys, setKeys] = useState(null);
   const [symbols, setSymbols] = useState([]);
@@ -73,6 +73,9 @@ export default function PatternTradePanel({ currentSymbol }) {
   const [err, setErr] = useState("");
   const [ping, setPing] = useState(null);
   const [testRes, setTestRes] = useState(null);
+  const [closingSymbol, setClosingSymbol] = useState(null);
+  const [closeError, setCloseError] = useState("");
+  const stateRequest = useRef(0);
   const [xr, setXr] = useState({
     tp1_pct: 1.5, tp1_ratio: 70, sl_pct: 2.0,
     move_sl_to_entry: true, trail_with_st: true,
@@ -93,25 +96,25 @@ export default function PatternTradePanel({ currentSymbol }) {
     }
   }, []);
 
-  // 状态（持仓 / 订单 / 日志）轮询
+  const loadState = useCallback(async () => {
+    const request = ++stateRequest.current;
+    try {
+      const d = await getJSON("/api/pattern/trade/state");
+      if (request === stateRequest.current) setState(d);
+    } catch {
+      /* 保留最后一次成功读取的状态 */
+    }
+  }, []);
+
   useEffect(() => {
-    let alive = true;
-    const poll = async () => {
-      try {
-        const d = await getJSON("/api/pattern/trade/state");
-        if (alive) setState(d);
-      } catch {
-        /* 忽略轮询错误 */
-      }
-    };
-    poll();
-    const t = setInterval(poll, 5000);
+    loadState();
+    const t = setInterval(loadState, 5000);
     load();
     return () => {
-      alive = false;
+      stateRequest.current++;
       clearInterval(t);
     };
-  }, [load]);
+  }, [load, loadState]);
 
   // 页面品种变化时，顺手填进「添加品种」输入框
   useEffect(() => {
@@ -160,7 +163,9 @@ export default function PatternTradePanel({ currentSymbol }) {
   const updateSymbol = async (symbol, body) => {
     try {
       const d = await postJSON("/api/pattern/trade/symbols", { action: "update", symbol, ...body });
+      if (!d.ok) throw new Error(d.error || "更新品种失败");
       setSymbols(d.symbols);
+      if ("st_periods" in body || "st_multiplier" in body) onSignalConfigChange();
     } catch (e) {
       setErr(String(e.message || e));
     }
@@ -190,9 +195,24 @@ export default function PatternTradePanel({ currentSymbol }) {
   };
 
   const closePos = async (symbol) => {
-    await postJSON("/api/pattern/trade/close", { action: "update", symbol }).catch(() => {});
-    load();
+    if (closingSymbol) return;
+    setClosingSymbol(symbol);
+    setCloseError("");
+    try {
+      const d = await postJSON("/api/pattern/trade/close", { symbol });
+      if (!d.ok) setCloseError(`${symbol}：${d.error || "平仓失败"}`);
+    } catch (e) {
+      setCloseError(`${symbol}：${String(e.message || e)}`);
+    } finally {
+      await loadState();
+      setClosingSymbol(null);
+    }
   };
+
+  const positions = new Map((state?.positions || []).map((p) => [p.symbol, p]));
+  const displayedSymbols = state
+    ? symbols.map((symbol) => ({ ...symbol, position: positions.get(symbol.symbol) }))
+    : symbols;
 
   const toggleTf = (tf) =>
     setAddForm((f) => ({
@@ -241,7 +261,7 @@ export default function PatternTradePanel({ currentSymbol }) {
     }
   };
 
-  if (!cfg) return <div style={SZ.panel}><div style={SZ.sec}>加载中…</div></div>;
+  if (!cfg) return <div style={SZ.panel}><div style={SZ.sec}>{err || "加载中…"}</div></div>;
 
   const fmtPnl = (p) => {
     if (!p) return null;
@@ -401,8 +421,9 @@ export default function PatternTradePanel({ currentSymbol }) {
       {/* 品种列表 */}
       <div style={SZ.sec}>
         <div style={SZ.h}>下单品种</div>
+        {closeError && <div role="alert" style={{ color: C.down, marginBottom: 6 }}>{closeError}</div>}
         {symbols.length === 0 && <div style={{ color: C.dim }}>暂无品种</div>}
-        {symbols.map((s) => (
+        {displayedSymbols.map((s) => (
           // key 带上关键字段指纹：框里用的是非受控 defaultValue，key 不变就不会重新挂载，
           // 表现为「点了预设数字没变」。服务端值一变就重挂，立即反映真实配置。
           <div key={s.symbol + "#" + JSON.stringify([
@@ -479,7 +500,13 @@ export default function PatternTradePanel({ currentSymbol }) {
                 </label>
               ))}
               {s.position && (
-                <button style={{ ...SZ.btnGhost, marginLeft: "auto" }} onClick={() => closePos(s.symbol)}>平仓</button>
+                <button
+                  style={{ ...SZ.btnGhost, marginLeft: "auto" }}
+                  disabled={closingSymbol !== null}
+                  onClick={() => closePos(s.symbol)}
+                >
+                  {closingSymbol === s.symbol ? "平仓中…" : "平仓"}
+                </button>
               )}
             </div>
             {/* 该品种 ST 信号参数 + ATR ratio */}

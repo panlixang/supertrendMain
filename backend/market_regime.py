@@ -23,11 +23,11 @@ def calculate_atr_trend(atr_values: list, lookback: int = 20) -> float:
     if len(atr_values) < lookback + 1:
         return 0.0
 
-    recent = atr_values[-lookback:]
-    if not recent or recent[0] == 0:
+    start, end = atr_values[-lookback], atr_values[-1]
+    if not start or end is None or not all(map(math.isfinite, (start, end))):
         return 0.0
 
-    return (recent[-1] - recent[0]) / recent[0] * 100
+    return (end - start) / start * 100
 
 
 def calculate_price_momentum(closes: list, period: int = 20) -> float:

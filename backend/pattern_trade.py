@@ -776,11 +776,14 @@ class PatternTrader:
         st = self.stores.get(sym)
         if not st or not st.position:
             return {"ok": False, "error": "无持仓"}
+        ex = self.executors.get(sym)
+        if ex is None:
+            return {"ok": False, "error": "执行器未初始化"}
         px = await self._price(sym)
         with creds.use(self.current_creds()):
-            await self.executors[sym]._close(st.position, reason, px or st.position.entry)
+            result = await ex.close_manual(reason, px)
         self.save()
-        return {"ok": True}
+        return result
 
     # ── 后台循环 ──────────────────────────────────────────────
     async def run(self):

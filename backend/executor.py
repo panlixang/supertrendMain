@@ -618,9 +618,9 @@ class Executor:
                 pass
         return tot
 
-    async def _close(self, pos, reason: str, price: float | None = None):
+    async def _close(self, pos, reason: str, price: float | None = None) -> dict:
         if not pos or pos.qty <= 0:
-            return
+            return {"ok": False, "error": "当前无持仓"}
         r = await self._reduce(pos, pos.qty, price or self.store.ticker.last, "平仓")
         if not r.get("ok"):
             # 可能是开仓限价根本没成交：本地有仓、交易所没有。
@@ -649,15 +649,19 @@ class Executor:
                     )
                     self.store.position = None
                     await self._push_position()
-                    return
+                    return {"ok": True}
                 logger.warning(f"[平仓失败] {r.get('error')} — 请到交易所手动处理")
                 await self._record(r, {"kind": "close", "tf": pos.tf, "reason": reason})
-                return
+                return {"ok": False, "error": r.get("error") or "平仓失败"}
         position.apply_close(pos, r["price"], r["qty"], reason)
         await self._record(r, {"kind": "close", "tf": pos.tf, "reason": reason,
                                "profile": pos.profile, "realized": round(pos.realized, 4)})
+        if pos.qty > 0:
+            await self._push_position()
+            return {"ok": False, "error": f"仅部分平仓，剩余数量 {pos.qty}"}
         self._finalize(pos, r["price"], reason)
         await self._push_position()
+        return {"ok": True}
 
     async def _reduce(self, pos, qty: float, price: float | None, tag: str) -> dict:
         """减仓/平仓统一走市价 reduceOnly —— 止损止盈必须确保成交，
@@ -692,10 +696,7 @@ class Executor:
         if changed:
             await self._push_position()
 
-    async def close_manual(self, reason: str = "手动平仓") -> dict:
+    async def close_manual(self, reason: str = "手动平仓", price: float | None = None) -> dict:
         async with self._lock:
             pos = self.store.position
-            if not pos or pos.qty <= 0:
-                return {"ok": False, "error": "当前无持仓"}
-            await self._close(pos, reason)
-            return {"ok": True}
+            return await self._close(pos, reason, price or self.store.ticker.last or (pos.entry if pos else None))
