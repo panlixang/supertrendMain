@@ -17,3 +17,6 @@ backend/logs/
 *.log
 backend/uvicorn.log
 frontend/uvicorn.log
+
+backend/eth-paper.sqlite3*
+backend/eth-v6-paper.sqlite3*

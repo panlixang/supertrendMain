@@ -54,6 +54,7 @@ const MENU_ITEMS = [
   { path: "/", label: "首页", icon: "📊" },
   { path: "/pattern", label: "形态识别", icon: "📐" },
   { path: "/market-research", label: "行情研究", icon: "🔬" },
+  { path: "/k-structure", label: "K线结构", icon: "🕯️" },
   { path: "/ai-learn", label: "AI学习策略", icon: "🤖" },
   { path: "/combo", label: "综合指标", icon: "📡" },
 ];

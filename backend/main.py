@@ -13,6 +13,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from eth_api import router as eth_paper_router
+from eth_service import worker as eth_paper_worker
+from v6_paper import router as v6_router, worker as v6_worker
 from executor import Executor
 from feed import OKXFeed
 from history import load_history
@@ -86,7 +89,14 @@ async def lifespan(app: FastAPI):
     task = asyncio.create_task(feed.run())
     # 形态识别页的自动下单：独立 Task、独立凭据（与首页行情/交易互不干扰）
     ptask = asyncio.create_task(pattern_trade.trader.run())
-    yield
+    paper_task = asyncio.create_task(eth_paper_worker())
+    v6_task = asyncio.create_task(v6_worker())
+    try:
+        yield
+    finally:
+        paper_task.cancel()
+        v6_task.cancel()
+        await asyncio.gather(paper_task, v6_task, return_exceptions=True)
     task.cancel()
     pattern_trade.trader.stop()
     ptask.cancel()
@@ -106,6 +116,8 @@ app.include_router(router)
 app.include_router(pattern_router)
 app.include_router(ai_learn_router)
 app.include_router(research_router)
+app.include_router(eth_paper_router)
+app.include_router(v6_router)
 
 frontend_dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 if (frontend_dist / "index.html").is_file() and (frontend_dist / "assets").is_dir():
@@ -116,5 +128,6 @@ if (frontend_dist / "index.html").is_file() and (frontend_dist / "assets").is_di
     @app.get("/market-research", include_in_schema=False)
     @app.get("/ai-learn", include_in_schema=False)
     @app.get("/combo", include_in_schema=False)
+    @app.get("/k-structure", include_in_schema=False)
     async def frontend_index():
         return FileResponse(frontend_dist / "index.html", headers={"Cache-Control": "no-cache"})
