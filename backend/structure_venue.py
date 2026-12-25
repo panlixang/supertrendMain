@@ -149,13 +149,17 @@ class Venue:
         for _ in range(5):
             if self.bg:
                 row = self.request('order/detail', dict(self.params,clientOid=intent['client']))
-                status,qty,px = row.get('state') or row.get('status'),row.get('baseVolume'),row.get('priceAvg')
+                status,qty,px = row.get('state') or row.get('status'),row.get('baseVolume') or row.get('accBaseVolume'),row.get('priceAvg')
                 oid = row['orderId']
             else:
                 row = self.request('trade/order',dict(instId=self.iid,clOrdId=intent['client']))[0]
                 status,qty,px,oid = row['state'],row['accFillSz'],row['avgPx'],row['ordId']
             if status=='filled':
                 check(number(qty)==number(intent['size']) and number(px)>0,'成交数量或均价异常')
+                check(row.get('clientOid' if self.bg else 'clOrdId')==intent['client'],'客户订单号不符')
+                check(row.get('symbol' if self.bg else 'instId')==(self.symbol if self.bg else self.iid),'成交品种不符')
+                side = 'buy' if (intent['d']==1) != intent['closing'] else 'sell'
+                check(row.get('side')==side,'成交方向不符')
                 check(not intent.get('id') or str(oid)==str(intent['id']),'订单号不符')
                 return dict(time=int(row.get('fillTime') or row['uTime']),price=float(px),
                             qty=float(number(qty)*number(intent['unit'])),id=str(oid),

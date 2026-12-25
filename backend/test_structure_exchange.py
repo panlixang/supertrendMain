@@ -97,8 +97,64 @@ class Exchange(unittest.TestCase):
         with patch.object(v,'request',return_value=[dict(state='filled',accFillSz='1',avgPx='100',ordId='1')]):
             self.assertRaises(Halt,v.confirm,dict(client='KS1',size='2'))
 
+    def test_match_fill(self):
+        order=dict(client='KS1',size='2',d=-1,closing=True,unit='.01',id='7')
+        for exchange in ('okx','bitget'):
+            v=Venue(self.key(exchange),'BTC')
+            if v.bg:
+                data=dict(symbol=v.symbol,clientOid='KS1',state='filled',accBaseVolume='2',priceAvg='100',orderId='7')
+            else:
+                data=dict(instId=v.iid,clOrdId='KS1',state='filled',accFillSz='2',avgPx='100',ordId='7')
+            data.update(uTime='100000',side='buy')
+            with patch.object(v,'request',return_value=data if v.bg else [data]):
+                self.assertEqual(v.confirm(order)['side'],'平空')
+                for field in ('side','symbol' if v.bg else 'instId','clientOid' if v.bg else 'clOrdId'):
+                    with patch.dict(data,{field:'wrong'}):
+                        self.assertRaises(Halt,v.confirm,order)
+
     def test_chart(self):
         with patch.object(api,'public',return_value=[[123000,'11','12','10','11']]) as market:
             self.assertEqual(api.candles('BTCUSDT','5m')[0]['time'],123)
             self.assertRaises(HTTPException,api.candles,'INVALID')
             market.assert_called_once()
+
+    def test_strategy_roundtrips(self):
+        # Run the real account/exit logic with deterministic signals and mocked fills.
+        from contextlib import ExitStack
+        t=1800000000000
+        q=dict(at=t+10,bid=99.9,ask=100.1,price=100,firstRate=0)
+        for name,mod in [('wave',api.wave_strategy),('v14',api.v14_strategy)]:
+            key=self.key()
+            api.KEYS[name]=key
+            api.ARMED.add(name)
+            x=dict(api.fresh(),engine=mod.initial(100),cap=100,enabled=True,
+                   fingerprint=api.fingerprint(key),started=t-10,exchange='okx',paper=True)
+            api.save({name:x})
+            with ExitStack() as stack:
+                def mock(obj,attr,**kwargs):
+                    return stack.enter_context(patch.object(obj,attr,**kwargs))
+                mock(api,'now_ms',return_value=t+10)
+                mock(Venue,'position',side_effect=[D(0),D(1 if name=='wave' else -1)])
+                mock(Venue,'account',return_value=dict(available=500))
+                mock(Venue,'plan',side_effect=lambda p,cap:dict(d=p['d'],size='1',unit='0.01',stop=str(p['stop'])))
+                send=mock(Venue,'send',return_value='1')
+                mock(Venue,'confirm',side_effect=lambda intent:dict(time=t+10,price=100,qty=.01,id='1',side='平仓' if intent['closing'] else '开仓'))
+                if name=='wave':
+                    rows=[[t+(i-2400)*300000,100,101,99,100,0] for i in range(2401)]
+                    mock(api.wave_paper,'fetch',return_value=(rows,q,0))
+                    mock(api.wave_paper,'quote',side_effect=[q,dict(q,at=t+100,bid=121,ask=122,price=121.5)])
+                    mock(mod,'evaluate',return_value=dict(time=t,long=True,short=False,stop=90,target=120,flags=[],weight=1))
+                else:
+                    rows=[[t+(i-400)*900000,100,101,99,100,10,0] for i in range(401)]
+                    mock(api.v6_paper,'fetch',return_value=([[t]],rows,q))
+                    mock(api.v6_paper,'quote',side_effect=[q,dict(q,at=t+100,bid=75,ask=76,price=75.5)])
+                    mock(mod,'evaluate',return_value=dict(time=t,long=False,short=True,mid=80,r=10,flags=[]))
+                api.step(name)
+                api.step(name)
+                self.assertEqual(send.call_count,1,api.read()[name]['error'])
+                self.assertIsNotNone(api.read()[name]['position'])
+                api.step(name)
+                final=api.read()[name]
+                self.assertEqual(send.call_count,2,final['error'])
+                self.assertFalse(final['position'])
+                self.assertEqual(len(final['orders']),2)

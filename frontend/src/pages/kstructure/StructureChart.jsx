@@ -64,7 +64,7 @@ export default function StructureChart({coin,orders,position,label,focus,archive
   const series=api.current.series;
   const lines=[['入场',position?.entry,'#63a8ff'],['止损',position?.stop,'#ff7380'],['目标',position?.target,'#24d6ac']]
    .filter(([,v])=>Number(v)>0&&!target).map(([title,v,c])=>series.createPriceLine({price:+v,color:c,title,lineWidth:1,lineStyle:2}));
-  return ()=>lines.forEach(l=>series.removePriceLine(l));
+  return ()=>{if(api.current?.series===series)lines.forEach(l=>series.removePriceLine(l))};
  },[position?.entry,position?.stop,position?.target,target]);
  return <section className="ks-chart">
    <header><h3>{coin}USDT · {label}</h3><div className="ks-tools">

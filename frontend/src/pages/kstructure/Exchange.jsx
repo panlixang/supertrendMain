@@ -13,7 +13,7 @@ export function Exchange({paper,children}){
  const serial=useRef(0),chart=useRef(null);
  const x=accounts[name],coin=coins[name],active=!!coins[paper],locked=x?.connected;
  const selected=locked?x.exchange:exchange,sim=locked?x.paper:demo;
- useEffect(()=>{if(coins[paper])setName(paper);edit(blank);locate(null);setCap('100')},[paper]);
+ useEffect(()=>{if(coins[paper])setName(paper);edit(blank);locate(null);setCap('100');setDemo(true)},[paper]);
  const unsafe=!window.isSecureContext;
  async function request(action,extra={}){
   const id=++serial.current;
@@ -53,7 +53,7 @@ export function Exchange({paper,children}){
     return <small key={k} className={a&&!a.paper&&a.exchange?'loss':''}>{c}　{a?.exchange?channel(a):'未连接'} · {a?.armed?a.enabled?'运行中':'仅管理持仓':a?.position||a?.pending?'待核对':'未运行'}</small>
    })}</div>
    <small>切换视图或策略不停止后台任务。两套策略分别配置，请使用专用子账户，避免和其他页面操作同一合约。</small>
-   {unsafe&&<p className="warn">交易所连接需要 HTTPS 或本机 localhost。</p>}
+   {remote&&unsafe&&<p className="warn">交易所连接需要 HTTPS 或本机 localhost。</p>}
    {remote&&active&&name===paper&&<fieldset disabled={busy||unsafe}>
     <div className="ks-tools">
      <b>{coin}USDT 永续</b>
@@ -78,7 +78,7 @@ export function Exchange({paper,children}){
     </div>}
     <small>密钥仅在后端内存中使用，重启后需重连原账户。模拟和实盘密钥不通用。更换账户会切换成交记录。</small>
    </fieldset>}
-   {error&&<p role="alert" className="warn">{error}</p>}
+   {remote&&error&&<p role="alert" className="warn">{error}</p>}
    {!active&&<small>旧版和历史回测仅供本地使用。</small>}
   </section>
   {children[0]}

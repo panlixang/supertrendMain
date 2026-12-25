@@ -39,12 +39,16 @@ def authorize(request):
             (origin and urlsplit(origin).netloc.lower()!=request.headers.get('host','').lower())):
         raise HTTPException(403,'请使用同源页面')
     token = os.environ.get('STRUCTURE_ADMIN_TOKEN','')
+    local = (host in ('localhost','127.0.0.1','::1') and request.client and
+             request.client.host in ('127.0.0.1','::1') and
+             not any(k in request.headers for k in ('forwarded','x-forwarded-for','x-real-ip')))
+    if not local and request.url.scheme!='https':
+        raise HTTPException(403,'远程管理需要 HTTPS')
     if token:
         if len(token)<16 or not secrets.compare_digest(token.encode(),request.headers.get('x-structure-token','').encode()):
             raise HTTPException(403,'请填写服务端配置的管理口令（至少16位）')
         return
-    local = host in ('localhost','127.0.0.1','::1') and request.client and request.client.host in ('127.0.0.1','::1')
-    if not local or any(k in request.headers for k in ('forwarded','x-forwarded-for','x-real-ip')):
+    if not local:
         raise HTTPException(403,'远程管理请先在服务端设置 STRUCTURE_ADMIN_TOKEN 并使用 HTTPS')
 
 
