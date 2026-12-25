@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from eth_api import Command
 import v6_paper as shared
 import v14_strategy as strategy
+import wave_paper
 
 DB = Path(__file__).with_name('eth-v14-paper.sqlite3')
 router = APIRouter(prefix='/api/eth-v14-paper', tags=['ETH V14-A paper'])
@@ -37,7 +38,16 @@ def update(body: Command, request: Request):
 
 
 async def worker():
-    await shared.worker([(transaction, strategy), (shared.transaction, None)])
+    tasks = [
+        asyncio.create_task(shared.worker([(transaction, strategy), (shared.transaction, None)])),
+        asyncio.create_task(wave_paper.worker()),
+    ]
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 @asynccontextmanager
@@ -53,6 +63,7 @@ async def lifespan(app):
 app = FastAPI(lifespan=lifespan)
 app.include_router(router)
 app.include_router(shared.router)
+app.include_router(wave_paper.router)
 if (shared.dist/'assets').is_dir():
     app.mount('/assets', StaticFiles(directory=shared.dist/'assets'))
 

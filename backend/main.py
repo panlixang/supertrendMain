@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from eth_api import router as eth_paper_router
 from eth_service import worker as eth_paper_worker
 from v6_paper import router as v6_router
+from wave_paper import router as wave_router
 from v14_paper import router as v14_router, worker as structure_worker
 from executor import Executor
 from feed import OKXFeed
@@ -120,6 +121,7 @@ app.include_router(research_router)
 app.include_router(eth_paper_router)
 app.include_router(v6_router)
 app.include_router(v14_router)
+app.include_router(wave_router)
 
 frontend_dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 if (frontend_dist / "index.html").is_file() and (frontend_dist / "assets").is_dir():
