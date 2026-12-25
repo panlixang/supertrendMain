@@ -1,6 +1,15 @@
 ﻿import React, {useEffect, useRef, useState} from 'react';
 
-const endpoint='/api/eth-v6-paper';
+function describe(s){
+  if(s?.long)return '多头突破';
+  if(s?.short)return '空头扫损';
+  if(s?.extra)return '补充'+direction(s.extra)+(s.extra.heavy?' · 巨量待确认':' · 收缩突破');
+  if(s?.confirmed!=null)return s.confirmed?'巨量确认通过':'巨量确认取消';
+  return '等待信号';
+}
+function protection(flags){
+  return flags?.length?'减半 · '+flags.join('、'):'';
+}
 const fmt=(v,d=2)=>Number.isFinite(v)?v.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d}):'—';
 const pct=v=>Number.isFinite(v)?fmt(v*100)+'%':'—';
 const time=t=>t?new Date(t).toISOString().slice(0,19).replace('T',' '):'—';
@@ -10,14 +19,16 @@ function equity(b,q){
   const p=b.position;
   return p?b.cash+p.d*p.qty*(q?.price-p.entry):b.cash;
 }
-function exportData(a){
+function exportData(a,version){
   const el=document.createElement('a');
   el.href=URL.createObjectURL(new Blob([JSON.stringify(a,null,2)],{type:'application/json'}));
-  el.download='ETH-V6-C-'+Date.now()+'.json';
+  el.download='ETH-'+version+'-'+Date.now()+'.json';
   el.click();setTimeout(()=>URL.revokeObjectURL(el.href),1000);
 }
 
-export default function V6Paper(){
+export default function V6Paper({v14=false}){
+  const version=v14?'V14-A':'V6-C';
+  const endpoint=v14?'/api/eth-v14-paper':'/api/eth-v6-paper';
   const [a,setA]=useState(null),[error,setError]=useState(''),[note,setNote]=useState('');
   const [book,setBook]=useState('actual'),[busy,setBusy]=useState(false),[page,setPage]=useState(0);
   const [amount,setAmount]=useState('10000');
@@ -27,7 +38,7 @@ export default function V6Paper(){
     try{
       const res=await fetch(endpoint,{cache:'no-store',signal:AbortSignal.timeout(12000),
         ...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
-      if(!res.headers.get('content-type')?.includes('application/json'))throw Error('请检查 V6 模拟服务是否已启动');
+      if(!res.headers.get('content-type')?.includes('application/json'))throw Error('请检查 '+version+' 模拟服务是否已启动');
       const data=await res.json();
       if(!res.ok)throw Error(typeof data.detail==='string'?data.detail:'模拟账户请求失败');
       if(id===serial.current){setA(data);setError('')}
@@ -41,22 +52,24 @@ export default function V6Paper(){
   },[busy]);
   async function act(action){
     if(busy)return;
-    if(action==='reset'&&!window.confirm('清空 V6 两本模拟账与全部成交记录？旧版账户不受影响。'))return;
-    if(action==='flat'&&!window.confirm('停止新开仓并按最新行情平掉 V6 两本模拟账的持仓？'))return;
+    if(action==='reset'&&!window.confirm('清空 '+version+' 两本模拟账与全部成交记录？旧版账户不受影响。'))return;
+    if(action==='flat'&&!window.confirm('停止新开仓并按最新行情平掉 '+version+' 两本模拟账的持仓？'))return;
     setBusy(true);setNote('');
     try{await request({action,revision:a.revision,amount:action==='reset'?Number(amount):null});setPage(0)}
     finally{setBusy(false)}
   }
-  if(!a)return <section role="status">{error||'正在连接 V6 模拟账户…'}</section>;
+  if(!a)return <section role="status">{error||'正在连接 '+version+' 模拟账户…'}</section>;
   const q=a.tick,s=a.signal,b=a[book],p=b.position,nav=equity(b,q),gain=nav/a.initial-1;
   const positions=a.actual.position||a.theory.position;
   const stale=error||a.error||(!q?'正在同步 ETHUSDT 行情':Math.abs(Date.now()-q.at)>45000?'行情已过期，等待恢复':'');
   const closed=b.orders.filter(x=>Number.isFinite(x.net));
   const pages=Math.max(1,Math.ceil(b.orders.length/10)),index=Math.min(page,pages-1);
-  const signal=s?.long?'多头突破':s?.short?'空头扫损':'等待信号';
+  const signal=describe(s);
+  const extra=p?.module==='补充';
+  const setup=b.wait||s?.extra;
   return <div className="ks-paper">
     <section>
-      <header><div className="ks-title"><h3>ETHUSDT 永续 · V6-C × 1.5</h3>
+      <header><div className="ks-title"><h3>ETHUSDT 永续 · {v14?version:'V6-C × 1.5'}</h3>
         <strong>{stale?'行情暂停':a.enabled?'模拟运行中':positions?'仅管理持仓':'已停止'}</strong></div>
         <div className="ks-tools">
           <button aria-pressed={a.enabled} disabled={busy||!!stale||a.enabled} onClick={()=>act('start')}>启动模拟</button>
@@ -65,18 +78,22 @@ export default function V6Paper(){
         </div>
       </header>
       <p>仅模拟 · 服务器共享账户 · 关闭页面后由后台继续处理 · 时间均为 UTC</p>
+      {v14&&<p>主策略优先，补充仓位独立减仓。旧版账户的启停与持仓互不影响，如只跑新版，请分别检查旧版开关。</p>}
       <small>买一 {fmt(q?.bid)}　卖一 {fmt(q?.ask)}　报价 {time(q?.at)}　下一检查 {time(a.last?a.last+900000:0)}　超时信号 {a.missed}</small>
       {(stale||note)&&<p className="warn" role="alert">{note||stale}</p>}
       <details><summary>交易规则与历史研究表现</summary>
         <p>多头按整点放量突破开仓，过滤 30 日效率比低于 −0.2 的行情。30 日振幅不超过 18% 时保留原仓位的 20%。开仓后 30 分钟检查最大浮亏，达到 0.7R 退出，最长持仓 48 小时。</p>
         <p>空头按 15 分钟扫损反转，目标为箱体中点，风险预算 0.75%，本金上限 75%，最长 24 小时。多头优先。1R 为小时 ATR14 的 1.5 倍。单边费用 0.05%，另计资金费。</p>
-        <small>研究期 2024-01 至 2026-11　年化 30.40%　最大回撤 10.52%　Calmar 2.89　330 笔。2024 缺资金费。历史按季度更新，模拟固定模型 {a.model}。历史表现不代表未来收益。</small>
+        {v14?<><p>主策略遇突破过深，或异常放量、大振幅并出现衰竭特征时，风险与仓位上限减半，两个条件同时满足只减一次。</p>
+        <p>补充策略在 10、30、60 小时均线收缩后，顺向放量突破 20 小时区间入场。量比达到 3 倍需等 15 分钟收盘确认。近 30 天至少 5 次同向突破且 24 小时平均推进不大于零时，风险预算从 0.25% 降至 0.125%，仓位上限从 25% 降至 12.5%。</p>
+        <p>补充多空均设 1R 盘中止损、2R 小时收盘跟踪，最长持有 48 小时，主信号到来时让位。</p>
+        <small>ETH 扩展回测 · 2020-07-01 至 2026-11-30 之前 · 年化 21.80% · 最大回撤 13.26% · 胜率 35.64% · 1055 笔。历史逐季训练、逐年校准，模拟使用固定快照 {a.model}。历史表现不代表未来收益。</small></>:<small>研究期 2024-01 至 2026-11　年化 30.40%　最大回撤 10.52%　Calmar 2.89　330 笔。2024 缺资金费。历史按季度更新，模拟固定模型 {a.model}。历史表现不代表未来收益。</small>}
       </details>
     </section>
     <section>
       <header><div className="ks-tabs">{[['actual','报价账'],['theory','理论账']].map(([k,label])=>
         <button key={k} aria-pressed={book===k} onClick={()=>{setBook(k);setPage(0)}}>{label} · {direction(a[k].position)} {fmt(equity(a[k],q))}</button>)}</div>
-        <button onClick={()=>exportData(a)}>导出两本账</button></header>
+        <button onClick={()=>exportData(a,version)}>导出两本账</button></header>
       <p>{book==='actual'?'买入取卖一，卖出取买一，行情延迟超过两分钟不补开。':'按周期开盘或止盈止损触发价模拟，恢复后可补算。'}</p>
       <div className="ks-metrics">
         {[['权益 USDT',fmt(nav)],['累计收益',pct(gain),tone(gain)],['浮动盈亏',fmt(nav-b.cash),tone(nav-b.cash)],
@@ -84,19 +101,21 @@ export default function V6Paper(){
           <div key={k}><small>{k}</small><b className={c}>{v}</b></div>)}
       </div>
       <small>初始资金 {fmt(a.initial)} USDT　成交费 {fmt(b.orders.reduce((v,x)=>v+x.fee,0))} USDT</small>
-      <details><summary>重置 V6 账户</summary>
+      <details><summary>重置 {version} 账户</summary>
         <div className="ks-tools"><label>初始 USDT <input type="number" min="10" max="1000000000" value={amount} onChange={e=>setAmount(e.target.value)}/></label>
         <button disabled={busy||a.enabled||!!positions||!(+amount>=10&&+amount<=1e9)} onClick={()=>act('reset')}>清空并重置</button></div>
-        <small>需先停止并清空持仓。此操作会删除 V6 两本账的成交记录。</small></details>
+        <small>需先停止并清空持仓。此操作会删除 {version} 两本账的成交记录。</small></details>
     </section>
     <div className="ks-grid">
       <section><header><h3>持仓 · {direction(p)}</h3><span>{time(p?.time)}</span></header>
-        {p?<><p>{fmt(p.qty,5)} ETH　入场 {fmt(p.entry)}　止损 {fmt(p.stop)}　{p.d<0?'目标 '+fmt(p.target):'保护线 '+fmt(p.entry-.7*p.r)}</p>
-        <small>到期 {time(p.due)}　已付资金费 {fmt(p.funding,4)}　{p.d>0&&(a.last<p.time+1800000?'浮亏检查 '+time(p.time+1800000):'已完成早期检查')}</small></>:
-        <p>{a.enabled?'按已收盘的 K 线判断，符合条件时自动模拟开仓。':'启动后从下一个 15 分钟边界开始检查。'}</p>}
+        {p?<>{v14&&<p>{p.module}　风险预算 {pct(p.risk)}　{protection(p.flags)}</p>}<p>{fmt(p.qty,5)} ETH　入场 {fmt(p.entry)}　止损 {fmt(p.stop)}　{extra?'跟踪线 '+fmt(p.trail??p.entry-2*p.d*p.r):p.d<0?'目标 '+fmt(p.target):'保护线 '+fmt(p.entry-.7*p.r)}</p>
+        <small>到期 {time(p.due)}　已付资金费 {fmt(p.funding,4)}　{!extra&&p.d>0&&(a.last<p.time+1800000?'浮亏检查 '+time(p.time+1800000):'已完成早期检查')}</small></>:
+        <p>{b.wait?'等待 '+time(b.wait.origin+900000)+' 收盘确认，突破位 '+fmt(b.wait.edge):a.enabled?'按已收盘的 K 线判断，符合条件时自动模拟开仓。':'启动后从下一个 15 分钟边界开始检查。'}</p>}
         <small>理论账按完整 K 线判断，报价账使用轮询盘口及已收盘高低点，实际可成交量和滑点可能不同。</small>
       </section>
       <section><header><h3>{signal}</h3><span>{time(s?.time)}</span></header>
+        {v14&&setup&&<p>补充{direction(setup)} · 同向样本 {setup.events} 次 · 平均推进 {fmt(setup.push)} ATR　{protection(setup.flags)}</p>}
+        {v14&&!!s?.flags?.length&&<p>{protection(s.flags)}</p>}
         <p>30 日效率比 {fmt(s?.er,3)}　振幅 {pct(s?.width)}</p>
         <small>4 小时效率比 {fmt(s?.efficiency,3)}　箱体中点 {fmt(s?.mid)}　1R {fmt(s?.r)}</small>
       </section>
@@ -108,12 +127,12 @@ export default function V6Paper(){
       </div></header>
       <div className="ks-scroll"><table><thead><tr>{['时间 UTC','操作','原因','成交价','数量 ETH','手续费','资金费','滑点 bp','净盈亏'].map(x=><th key={x}>{x}</th>)}</tr></thead>
       <tbody>{b.orders.slice(10*index,10*index+10).map((x,i)=><tr key={i}>
-        <td>{time(x.time)}</td><td>{x.side}</td><td>{x.reason}</td><td>{fmt(x.price)}</td><td>{fmt(x.qty,5)}</td>
+        <td>{time(x.time)}</td><td>{x.side}</td><td>{x.module&&x.module+' · '}{x.reason}{!!x.flags?.length&&<small>　{protection(x.flags)}</small>}</td><td>{fmt(x.price)}</td><td>{fmt(x.qty,5)}</td>
         <td>{fmt(x.fee,4)}</td><td>{fmt(x.funding,4)}</td><td>{fmt(x.slippage)}</td><td className={tone(x.net)}>{fmt(x.net)}</td>
       </tr>)}</tbody></table></div>
       {!b.orders.length&&<p>尚无模拟成交</p>}
       <details><summary>最近 24 次信号检查</summary>{a.audit.slice(0,24).map(x=><div className="ks-row" key={x.time}>
-        <span>{time(x.time)}</span><span>{x.long?'多头突破':x.short?'空头扫损':'无信号'}</span><span>{!x.enabled?'已停开':x.late?'迟到':'按时'}</span>
+        <span>{time(x.time)}</span><span>{describe(x)} {protection(x.extra?.flags||x.flags)}</span><span>{!x.enabled?'已停开':x.late?'迟到':'按时'}</span>
       </div>)}</details>
     </section>
   </div>;

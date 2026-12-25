@@ -18,12 +18,12 @@ router = APIRouter(prefix='/api/eth-v6-paper',tags=['ETH V6 paper'])
 logger = logging.getLogger(__name__)
 
 
-def transaction(change=None, db=DB):
+def transaction(change=None, db=DB, factory=initial):
     with closing(sqlite3.connect(db, timeout=10)) as conn:
         conn.execute('CREATE TABLE IF NOT EXISTS account(id INTEGER PRIMARY KEY, data TEXT NOT NULL)')
         conn.execute('BEGIN IMMEDIATE')
         row = conn.execute('SELECT data FROM account WHERE id=1').fetchone()
-        a = json.loads(row[0]) if row else initial()
+        a = json.loads(row[0]) if row else factory()
         if change:
             change(a)
             conn.execute('INSERT OR REPLACE INTO account VALUES(1,?)',
@@ -60,8 +60,12 @@ def fetch(cache):
     return hours,rows,live
 
 
-def apply(a,hours,rows,q):
-    if a['model']!=VERSION:
+def apply(a,hours,rows,q,strategy=None):
+    version = strategy.VERSION if strategy else VERSION
+    on_tick = strategy.short_tick if strategy else short_tick
+    on_bar = strategy.advance if strategy else advance
+    analyze = strategy.evaluate if strategy else evaluate
+    if a['model']!=version:
         raise ValueError('模型版本变更，已暂停，请核对账户')
     if a['tick'] and q['at']<a['tick']['at']:
         return
@@ -71,7 +75,7 @@ def apply(a,hours,rows,q):
     a.update(tick=q,error='')
     if a['last']==t:
         n = len(a['actual']['orders'])
-        short_tick(a['actual'],q)
+        on_tick(a['actual'],q)
         if len(a['actual']['orders'])!=n:
             a['revision'] += 1
         return
@@ -82,22 +86,27 @@ def apply(a,hours,rows,q):
     for j in range(len(rows)-count,len(rows)):
         row = rows[j]
         i = (row[0]-hours[0][0])//H
-        s = evaluate(hours,i,rows,j)
+        s = analyze(hours,i,rows,j)
         current = row[0]==t
         timely = current and q['at']-t<120000
         if active:
-            advance(a['theory'],s,row,rows[j-1],a['enabled'])
-            advance(a['actual'],s,row,rows[j-1],a['enabled'] and timely,q,current)
-            if not timely and a['enabled'] and (s['long'] or s['short']):
+            pending = a['actual'].get('wait')
+            if pending:
+                s['confirmed'] = pending['d']*(rows[j-1][4]-pending['edge'])>0
+            on_bar(a['theory'],s,row,rows[j-1],a['enabled'])
+            on_bar(a['actual'],s,row,rows[j-1],a['enabled'] and timely,q,current)
+            if not timely and a['enabled'] and (s['long'] or s['short'] or s.get('extra') or s.get('confirmed')):
                 a['missed'] += 1
         a.update(last=row[0],signal=s)
         a['audit'].insert(0,dict(**s,late=not timely,enabled=a['enabled']))
     del a['audit'][192:]
-    short_tick(a['actual'],q)
+    on_tick(a['actual'],q)
     a['revision'] += 1
 
 
-def control(a, action, revision, amount=None):
+def control(a, action, revision, amount=None, strategy=None):
+    version = strategy.VERSION if strategy else VERSION
+    factory = strategy.initial if strategy else initial
     if revision!=a['revision']:
         raise ValueError('账户已更新，请刷新后重试')
     if action=='stop':
@@ -107,11 +116,11 @@ def control(a, action, revision, amount=None):
             raise ValueError('请先暂停并平仓')
         if amount is None or not 10<=amount<=1e9:
             raise ValueError('资金应为 10 至 10 亿 USDT')
-        a.update(initial(amount))
+        a.update(factory(amount))
     else:
         q = a['tick']
         if (not q or a['error'] or abs(now_ms()-q['at'])>45000 or
-                now_ms()//Q*Q!=a['last'] or a['model']!=VERSION):
+                now_ms()//Q*Q!=a['last'] or a['model']!=version):
             raise ValueError('等待有效行情')
         if action=='start':
             a['enabled']=True
@@ -123,6 +132,9 @@ def control(a, action, revision, amount=None):
                          q if k=='actual' else None)
         else:
             raise ValueError('无效操作')
+    if not a['enabled']:
+        for k in ('actual','theory'):
+            a[k].pop('wait',None)
     a['revision']=revision+1
 
 
@@ -142,7 +154,9 @@ def update(body: Command, request: Request):
         raise HTTPException(409,str(exc)) from exc
 
 
-async def worker():
+async def worker(accounts=None):
+    # A single public price stream serves independent paper ledgers.
+    accounts = accounts or [(transaction,None)]
     cache=[]
     stamp=0
     while True:
@@ -153,17 +167,26 @@ async def worker():
                 q=await asyncio.to_thread(quote)
                 if stamp!=q['at']//Q:
                     continue
-            await asyncio.to_thread(transaction,lambda a:apply(a,cache,rows,q))
+            for store, strategy in accounts:
+                try:
+                    await asyncio.to_thread(store,lambda a:apply(a,cache,rows,q,strategy))
+                except Exception as exc:
+                    await report_error(store,exc)
             stamp=q['at']//Q
         except Exception as exc:
             stamp=0
-            logger.warning('V6 paper paused: %s',exc)
-            msg=str(exc) if isinstance(exc,ValueError) else '公开行情或数据库异常，后台重试中'
-            try:
-                await asyncio.to_thread(transaction,lambda a:a.update(error=msg))
-            except Exception:
-                logger.exception('V6 paper storage unavailable')
+            for store, _ in accounts:
+                await report_error(store,exc)
         await asyncio.sleep(min(10,(Q-now_ms()%Q)/1000+1))
+
+
+async def report_error(store,exc):
+    logger.warning('Paper paused %s: %s',store,exc)
+    msg=str(exc) if isinstance(exc,ValueError) else '公开行情或数据库异常，后台重试中'
+    try:
+        await asyncio.to_thread(store,lambda a:a.update(error=msg))
+    except Exception:
+        logger.exception('Paper storage unavailable')
 
 
 @asynccontextmanager

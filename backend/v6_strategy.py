@@ -52,8 +52,9 @@ def fill(b, t, price, reference, reason, quote=None, direction=0, s=None):
     if p:
         qty = p['qty']
     else:
-        risk = .01*s['scale'] if d==1 else .0075
-        cap = s['scale'] if d==1 else .75
+        scale = s['scale'] if d==1 or s.get('module')=='补充' else .75
+        cap = scale * (.5 if s.get('flags') else 1)
+        risk = .01*cap
         qty = b['cash']*min(cap/(price*(1+FEE)),risk/s['r'])
     fee = price*qty*FEE
     b['cash'] -= fee
@@ -67,8 +68,16 @@ def fill(b, t, price, reference, reason, quote=None, direction=0, s=None):
         b['position'] = None
     else:
         b['position'] = dict(time=t, entry=price, qty=qty, d=d, fee=fee, funding=0,
-            r=s['r'], stop=price-d*s['r'], target=s['mid'] if d<0 else None,
+            r=s['r'], stop=price-d*s['r'], target=s.get('mid') if d<0 else None,
             low=price, due=t+(48 if d>0 else 24)*H)
+    # Only the V14 strategy supplies flags. Keep legacy ledger fields intact.
+    if not p and 'flags' in s:
+        meta = dict(module=s.get('module','主策略'), flags=s['flags'], risk=risk,
+                    origin=s.get('origin',t))
+        b['position'].update(meta)
+        order.update(meta)
+    if p and 'module' in p:
+        order.update({k:p[k] for k in ('module','flags','risk','origin')})
     b['orders'].insert(0,order)
 
 

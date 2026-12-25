@@ -127,17 +127,19 @@ function Historical(){
 }
 
 export default function KStructurePage({standalone=false}){
-  const [paper,show]=useState('v6');
+  const legacyOnly=standalone && document.body.dataset.v6Only!=='v14';
+  const [paper,show]=useState(legacyOnly?'v6':'v14');
   return <div className="ks"><div className="ks-wrap">
     <header>
       <div className="ks-title"><h2>K线结构</h2><strong>{paper?'后台模拟':'历史回测'}</strong></div>
       <div className="ks-tabs">
-        <button aria-pressed={paper==='v6'} onClick={()=>show('v6')}>V6-C 多空模拟</button>
+        {!legacyOnly&&<button aria-pressed={paper==='v14'} onClick={()=>show('v14')}>V14-A 多空模拟</button>}
+        <button aria-pressed={paper==='v6'} onClick={()=>show('v6')}>V6-C 旧版模拟</button>
         {!standalone&&<button aria-pressed={paper===true} onClick={()=>show(true)}>ETH 旧版模拟盘</button>}
         <button aria-pressed={!paper} onClick={()=>show(false)}>D4-S 历史回测</button>
       </div>
     </header>
-    {paper==='v6'&&<V6Paper/>}
+    {(paper==='v14'||paper==='v6')&&<V6Paper key={paper} v14={paper==='v14'}/>}
     <EthPaper visible={paper===true}/>
     {!paper&&<Historical/>}
   </div></div>;

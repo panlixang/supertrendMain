@@ -15,7 +15,8 @@ from fastapi.staticfiles import StaticFiles
 
 from eth_api import router as eth_paper_router
 from eth_service import worker as eth_paper_worker
-from v6_paper import router as v6_router, worker as v6_worker
+from v6_paper import router as v6_router
+from v14_paper import router as v14_router, worker as structure_worker
 from executor import Executor
 from feed import OKXFeed
 from history import load_history
@@ -90,13 +91,13 @@ async def lifespan(app: FastAPI):
     # 形态识别页的自动下单：独立 Task、独立凭据（与首页行情/交易互不干扰）
     ptask = asyncio.create_task(pattern_trade.trader.run())
     paper_task = asyncio.create_task(eth_paper_worker())
-    v6_task = asyncio.create_task(v6_worker())
+    structure_task = asyncio.create_task(structure_worker())
     try:
         yield
     finally:
         paper_task.cancel()
-        v6_task.cancel()
-        await asyncio.gather(paper_task, v6_task, return_exceptions=True)
+        structure_task.cancel()
+        await asyncio.gather(paper_task, structure_task, return_exceptions=True)
     task.cancel()
     pattern_trade.trader.stop()
     ptask.cancel()
@@ -118,6 +119,7 @@ app.include_router(ai_learn_router)
 app.include_router(research_router)
 app.include_router(eth_paper_router)
 app.include_router(v6_router)
+app.include_router(v14_router)
 
 frontend_dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 if (frontend_dist / "index.html").is_file() and (frontend_dist / "assets").is_dir():
