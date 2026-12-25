@@ -1,3 +1,4 @@
+import {Exchange} from './Exchange';
 import React, { useMemo, useState } from 'react';
 import sample from './sample.json';
 import { simulate, criteria, threshold } from './strategy.mjs';
@@ -129,19 +130,24 @@ function Historical(){
 export default function KStructurePage({standalone=false}){
   const legacyOnly=standalone && document.body.dataset.v6Only!=='v14';
   const [paper,show]=useState(legacyOnly?'v6':'v14');
+  const Panel=standalone?React.Fragment:Exchange;
   return <div className="ks"><div className="ks-wrap">
+    <Panel {...(standalone?{}:{paper})}>
     <header>
-      <div className="ks-title"><h2>K线结构</h2><strong>{paper?'后台模拟':'历史回测'}</strong></div>
+      <div className="ks-title"><h2>K线结构</h2><strong>{paper?'策略与成交':'历史回测'}</strong></div>
       <div className="ks-tabs">
-        {!legacyOnly&&<button aria-pressed={paper==='v14'} onClick={()=>show('v14')}>ETH · V14-A 多空模拟</button>}
+        {!legacyOnly&&<button aria-pressed={paper==='v14'} onClick={()=>show('v14')}>ETH · V14-A 多空</button>}
         {!legacyOnly&&<button aria-pressed={paper==='wave'} onClick={()=>show('wave')}>BTC · 浪形结构 V6-A</button>}
         <button aria-pressed={paper==='v6'} onClick={()=>show('v6')}>V6-C 旧版模拟</button>
         {!standalone&&<button aria-pressed={paper===true} onClick={()=>show(true)}>ETH 旧版模拟盘</button>}
         <button aria-pressed={!paper} onClick={()=>show(false)}>D4-S 历史回测</button>
       </div>
     </header>
+    <>
     {(paper==='v14'||paper==='v6'||paper==='wave')&&<V6Paper key={paper} wave={paper==='wave'} v14={paper==='v14'}/>}
     <EthPaper visible={paper===true}/>
     {!paper&&<Historical/>}
+    </>
+    </Panel>
   </div></div>;
 }

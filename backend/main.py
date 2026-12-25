@@ -26,6 +26,7 @@ from state import state
 from integration import create_enhanced_executor
 from adopt import adopt_exchange_position
 import trade
+import structure_exchange
 import pattern_trade
 from pattern_router import router as pattern_router
 from ai_learn import router as ai_learn_router
@@ -93,12 +94,14 @@ async def lifespan(app: FastAPI):
     ptask = asyncio.create_task(pattern_trade.trader.run())
     paper_task = asyncio.create_task(eth_paper_worker())
     structure_task = asyncio.create_task(structure_worker())
+    exchange_task = asyncio.create_task(structure_exchange.worker())
     try:
         yield
     finally:
         paper_task.cancel()
         structure_task.cancel()
-        await asyncio.gather(paper_task, structure_task, return_exceptions=True)
+        exchange_task.cancel()
+        await asyncio.gather(paper_task, structure_task, exchange_task, return_exceptions=True)
     task.cancel()
     pattern_trade.trader.stop()
     ptask.cancel()
@@ -122,6 +125,7 @@ app.include_router(eth_paper_router)
 app.include_router(v6_router)
 app.include_router(v14_router)
 app.include_router(wave_router)
+app.include_router(structure_exchange.router)
 
 frontend_dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 if (frontend_dist / "index.html").is_file() and (frontend_dist / "assets").is_dir():

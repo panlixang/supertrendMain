@@ -22,3 +22,4 @@ backend/eth-paper.sqlite3*
 backend/eth-v6-paper.sqlite3*
 backend/eth-v14-paper.sqlite3*
 backend/btc-tfm-v6a-paper.sqlite3*
+backend/structure-exchange.sqlite3*

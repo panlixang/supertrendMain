@@ -55,3 +55,13 @@
 .ks-paper summary {color:#a1aab3}
 .ks-paper .ks-row {line-height:1.6}
 .ks-paper button:disabled {opacity:.5}
+.ks .ks-ex fieldset {border:0;padding:0;min-width:0;margin:0}
+.ks .ks-ex .ks-tools,.ks-chart footer,.ks-chart header {margin:10px 0}
+.ks .ks-ex input {min-width:0;max-width:100%;flex:1 1 170px;background:#10161c;border:1px solid var(--border);border-radius:6px;color:var(--text);padding:9px}
+.ks .ks-chart {min-width:0;overflow:hidden}
+.ks .ks-chart select {max-width:100%}
+.ks .ks-chart table {width:auto;white-space:normal}
+.ks .ks-chart td {padding:0;border:none;text-align:left}
+.ks .ks-chart tr:hover {background:transparent}
+.ks .ks-chart small {min-height:24px}
+.ks .ks-ex button[aria-pressed=true] {background:#10322e;color:var(--bull)}

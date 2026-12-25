@@ -1,3 +1,4 @@
+import StructureChart from './StructureChart';
 ﻿import WaveMonitor from './WaveMonitor';
 import React, {useEffect, useRef, useState} from 'react';
 
@@ -53,6 +54,7 @@ function Companion({wave}){
 }
 
 export default function V6Paper({v14=false,wave=false}){
+  const [focus,locate]=useState(null),chart=useRef(null);
   const coin=wave?'BTC':'ETH';
   const version=wave?'TFM-V6-A':v14?'V14-A':'V6-C';
   const endpoint=wave?'/api/btc-wave-paper':v14?'/api/eth-v14-paper':'/api/eth-v6-paper';
@@ -125,7 +127,7 @@ export default function V6Paper({v14=false,wave=false}){
     </section>
     <section>
       <header><div className="ks-tabs">{[['actual','报价账'],['theory','理论账']].map(([k,label])=>
-        <button key={k} aria-pressed={book===k} onClick={()=>{setBook(k);setPage(0)}}>{label} · {direction(a[k].position)} {fmt(equity(a[k],q))}</button>)}</div>
+        <button key={k} aria-pressed={book===k} onClick={()=>{setBook(k);setPage(0);locate(null)}}>{label} · {direction(a[k].position)} {fmt(equity(a[k],q))}</button>)}</div>
         <button onClick={()=>exportData(a,version,coin)}>导出两本账</button></header>
       <p>{book==='actual'?'买入取卖一，卖出取买一，行情延迟超过两分钟不补开。':'按周期开盘或止盈止损触发价模拟，恢复后可补算。'}</p>
       <div className="ks-metrics">
@@ -140,6 +142,7 @@ export default function V6Paper({v14=false,wave=false}){
         <button disabled={busy||a.enabled||!!positions||!(+amount>=10&&+amount<=1e9)} onClick={()=>act('reset')}>清空并重置</button></div>
         <small>需先停止并清空持仓。此操作会删除 {version} 两本账的成交记录。</small></details>
     </section>
+    {!document.body.dataset.v6Only&&<div ref={chart}><StructureChart key={book} coin={coin} orders={b.orders} position={p} label={book==='actual'?'本地模拟 · 报价账':'本地模拟 · 理论账'} focus={focus}/></div>}
     {wave&&<WaveMonitor account={a} book={book}/>}
     <div className="ks-grid">
       <section><header><h3>持仓 · {direction(p)}</h3><span>{time(p?.time)}</span></header>
@@ -164,7 +167,7 @@ export default function V6Paper({v14=false,wave=false}){
       </div></header>
       <div className="ks-scroll"><table><thead><tr>{['时间 UTC','操作','原因','成交价','数量 '+coin,'手续费','资金费','滑点 bp','净盈亏'].map(x=><th key={x}>{x}</th>)}</tr></thead>
       <tbody>{b.orders.slice(10*index,10*index+10).map((x,i)=><tr key={i}>
-        <td>{time(x.time)}</td><td>{x.side}</td><td>{x.module&&x.module+' · '}{x.reason}{wave&&<small> · {pct(x.weight)}{x.before>=4?' 连亏降仓':''}</small>}{!!x.flags?.length&&<small>　{protection(x.flags)}</small>}</td><td>{fmt(x.price)}</td><td>{fmt(x.qty,wave?7:5)}</td>
+        <td>{document.body.dataset.v6Only?time(x.time):<button onClick={()=>{locate({...x});chart.current?.scrollIntoView()}}>{time(x.time)}</button>}</td><td>{x.side}</td><td>{x.module&&x.module+' · '}{x.reason}{wave&&<small> · {pct(x.weight)}{x.before>=4?' 连亏降仓':''}</small>}{!!x.flags?.length&&<small>　{protection(x.flags)}</small>}</td><td>{fmt(x.price)}</td><td>{fmt(x.qty,wave?7:5)}</td>
         <td>{fmt(x.fee,4)}</td><td>{fmt(x.funding,4)}</td><td>{fmt(x.slippage)}</td><td className={tone(x.net)}>{fmt(x.net)}</td>
       </tr>)}</tbody></table></div>
       {!b.orders.length&&<p>尚无模拟成交</p>}

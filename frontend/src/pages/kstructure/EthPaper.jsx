@@ -1,3 +1,4 @@
+import StructureChart from './StructureChart';
 import React, {useEffect,useRef,useState} from 'react';
 import {account,advance,H} from './eth-paper.mjs';
 import model from './eth-model.json';
@@ -150,6 +151,7 @@ export default function EthPaper({visible}){
         <p>冻结 2026 年第四季度 ETH 梯度提升树和历史分位，不自动重训。实时使用最近约 100 天小时线预热，可能与全历史指标略有差异。实时账户保存在后台 SQLite。历史演练仅在浏览器内运行。</p>
       </details>
     </section>
+    {visible&&<StructureChart key={String(practice)} coin="ETH" orders={a.orders} position={p} archive={practice?archive.current?.filter(row=>row[0]<=a.last):null} label={practice?'历史演练':'旧版模拟'}/>}
     <section><header><h3>模拟成交 · {a.orders.length} 笔</h3><span>UTC · USDT</span></header>
       {!a.orders.length?<p>暂无成交。可切换到历史演练，逐笔验证相同策略。</p>:
       <><div className="ks-scroll"><table><thead><tr>{['时间','方向','价格','理论价','滑点 bp','信号 UTC','ETH 数量','手续费','资金费','净盈亏','风险分位','仓位倍率','原因'].map(k=><th key={k}>{k}</th>)}</tr></thead>
