@@ -1,5 +1,7 @@
 ﻿import unittest
 import tempfile
+import asyncio
+import os
 import math
 from pathlib import Path
 from unittest.mock import patch
@@ -9,6 +11,25 @@ from structure_venue import D,Halt,Venue
 
 
 class Arb(unittest.TestCase):
+    def test_remote_http_accounts(self):
+        token='test-only-admin-token'
+        def req(value,origin='http://paper.test'):
+            async def receive():
+                return dict(type='http.request',body=b'{"name":"A5","action":"balance"}')
+            return a.Request(dict(type='http',scheme='http',path='/api/arb/account',
+                client=('192.0.2.1',1234),headers=[(b'host',b'paper.test'),(b'origin',origin.encode()),
+                (b'content-type',b'application/json'),(b'x-structure-token',value.encode())]),receive)
+        with patch.object(a,'command',return_value={'ok':True}) as cmd:
+            with patch.dict(os.environ,STRUCTURE_ADMIN_TOKEN=token):
+                self.assertIn('A5',a.status(req(token),a.Response()))
+                self.assertTrue(asyncio.run(a.update(req(token)))['ok'])
+            for configured,value,origin in [(token,'wrong','http://paper.test'),(token,'','http://paper.test'),
+                    (token,token,'http://other.test'),('','','http://paper.test'),('short','short','http://paper.test')]:
+                with patch.dict(os.environ,STRUCTURE_ADMIN_TOKEN=configured):
+                    self.assertRaises(a.HTTPException,a.status,req(value,origin),a.Response())
+                    self.assertRaises(a.HTTPException,asyncio.run,a.update(req(value,origin)))
+            cmd.assert_called_once()
+
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

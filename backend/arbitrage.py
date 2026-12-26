@@ -381,7 +381,7 @@ def preview(name:str,exchange:str='okx',coin:str='BTC',period:str='15m'):
 
 @router.get('/account')
 def status(request:Request,response:Response):
-    authorize(request)
+    authorize(request,allow_http=True)
     response.headers['Cache-Control']='no-store'
     result={}
     for n in NAMES:
@@ -392,7 +392,7 @@ def status(request:Request,response:Response):
 
 @router.post('/account')
 async def update(request:Request):
-    authorize(request)
+    authorize(request,allow_http=True)
     if request.headers.get('content-type','').split(';')[0]!='application/json':
         raise HTTPException(415,'仅支持 JSON')
     try:

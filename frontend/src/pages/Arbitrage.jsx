@@ -3,6 +3,7 @@ import './arbitrage.css';
 import Radar from './Radar';
 import SpreadPaper from './SpreadPaper';
 import RadarExecution from './RadarExecution';
+import PairLocal from './PairLocal';
 
 const names=['A1','A2'];
 const defaults={exchange:'okx',coin:'BTC',period:'15m',cap:500,fee:6,slip:2,edge:2,loss:2};
@@ -59,7 +60,7 @@ function Signal({s,pair,config,live}){
  </>
 }
 
-function Panel({n,x,token,refresh,authorized}){
+function Panel({n,x,token,refresh,authorized,visible}){
  const pair=n==='A1';
  const [cfg,edit]=useState(defaults),[demo,setDemo]=useState(true),[keys,setKeys]=useState({});
  const [signal,setSignal]=useState(null),[err,fail]=useState(''),[feedError,feedFail]=useState(''),[busy,wait]=useState(false);
@@ -69,7 +70,7 @@ function Panel({n,x,token,refresh,authorized}){
  const [nonce,reload]=useState(0);
  const update=(k,v)=>{edit({...cfg,[k]:v});if(k==='exchange')setKeys({})};
  useEffect(()=>{
-  if(x?.running)return;
+  if(!visible||x?.running)return;
   let active=true,timer;
   setSignal(null);
   async function poll(){
@@ -82,7 +83,7 @@ function Panel({n,x,token,refresh,authorized}){
   }
   poll();
   return ()=>{active=false;clearTimeout(timer)};
- },[n,c.exchange,c.coin,c.period,nonce,x?.running]);
+ },[n,c.exchange,c.coin,c.period,nonce,x?.running,visible]);
  async function act(action){
   const confirm=(action==='clear'?'已核对空仓':paper?'模拟':'实盘')+n;
   if(['start','flat','clear'].includes(action)){
@@ -113,7 +114,7 @@ function Panel({n,x,token,refresh,authorized}){
    <Signal s={running?x.signal:signal} live={running} pair={pair} config={c}/>
   </section>
   <section>
-   <div className="ab-row"><h3>账户与执行</h3><b className={paper?'ab-green':'ab-red'}>{mode(paper)} · {status(x)}</b></div>
+   <div className="ab-row"><h3>账户与执行</h3><b className={paper?'ab-green':'ab-red'}>{authorized?mode(paper)+' · '+status(x):'交易所状态未读取'}</b></div>
    <fieldset disabled={busy||locked||!!tracked}>
     <div className="ab-grid">{Object.entries(fields).map(([k,v])=><label key={k}>{v}<input type="number" step="any" value={c[k]} onChange={e=>update(k,e.target.value)}/></label>)}</div>
     <select aria-label="执行环境" value={paper?'demo':'live'} onChange={e=>{setDemo(e.target.value==='demo');setKeys({})}}>
@@ -122,7 +123,7 @@ function Panel({n,x,token,refresh,authorized}){
    </fieldset>
    <small>USDT 永续 · 单向全仓 · 使用专用子账户，策略间不要共用账户。交易所杠杆沿用原设置。开仓附 8% 单腿应急止损，双腿无法保证同时成交。停止开仓后继续管理已有仓位。</small>
    {!paper&&<p className="ab-red">实盘会动用真实资金。请先完成官方模拟验证，仅授权读取和交易。全仓保证金和单腿风险可能使亏损超过预设止损。</p>}
-   <fieldset disabled={!secure||busy||!authorized}>
+   <fieldset disabled={busy||!authorized}>
    {!locked?<>{exchanges.map(e=><div key={e} className="ab-keys">
     <b>{label[e]}</b>{['key','secret','passphrase'].map(k=><input key={k} type="password" autoComplete="new-password" placeholder={k==='key'?'API Key':k} value={keys[e]?.[k]||''}
       onChange={ev=>setKeys({...keys,[e]:{...keys[e],[k]:ev.target.value}})}/>)}
@@ -144,7 +145,7 @@ function Panel({n,x,token,refresh,authorized}){
   </section>
   <section><h3>双腿持仓与成交 {x?.config?' · '+mode(x.paper):''}</h3>
    {x?.pending?.map(p=><p className="ab-red" key={p.client}>待核对 {p.exchange} {p.coin} {p.client} {p.rescue}</p>)}
-   {x?.position?.length?x.position.map(p=><p key={p.coin+p.exchange}>{label[p.exchange]} {p.coin} · {p.d>0?'多':'空'} {p.qty} @ {p.entry}　保护价 {p.stop}</p>):<p>当前无本页确认的双腿持仓</p>}
+   {!authorized?<p>未读取交易所持仓，请在交易所核对。</p>:x?.position?.length?x.position.map(p=><p key={p.coin+p.exchange}>{label[p.exchange]} {p.coin} · {p.d>0?'多':'空'} {p.qty} @ {p.entry}　保护价 {p.stop}</p>):<p>当前无本页确认的双腿持仓</p>}
    {(x?.mark||x?.lastResult)&&<p>{x.mark?'持仓':'上次平仓'}价差损益（扣估算手续费，不含资金费） {fmt((x.mark||x.lastResult).net,4)} U · 实际资金费及总盈亏以交易所账单为准</p>}
    <div className="ab-scroll"><table><thead><tr>{['本地时间','交易所','币种','方向','数量','均价','原因','订单号'].map(v=><th key={v}>{v}</th>)}</tr></thead>
    <tbody>{x?.orders?.map(o=><tr key={o.client}><td>{date(o.time)}</td><td>{label[o.exchange]}</td><td>{o.coin}</td><td>{o.side}</td><td>{o.qty}</td><td>{o.price}</td><td>{o.reason}</td><td>{o.id}</td></tr>)}</tbody></table></div>
@@ -153,31 +154,45 @@ function Panel({n,x,token,refresh,authorized}){
 }
 
 export default function Arbitrage(){
+ const [expanded,expand]=useState('');
+ const [draft,setDraft]=useState('');
  const [n,select]=useState('A5'),[token,setToken]=useState(''),[books,setBooks]=useState({}),[error,setError]=useState('');
  const serial=useRef(0);
  async function refresh(){
-  if(!secure)return;
+  if(!token&&(!secure||draft))return;
   const id=++serial.current;
   try{
    const data=await json('account',{headers:{'X-Structure-Token':token}});
    if(id===serial.current){setBooks(data);setError('')}
   }catch(e){if(id===serial.current)setError(e.message)}
  }
- useEffect(()=>{refresh();const t=setInterval(refresh,15000);return ()=>{clearInterval(t);serial.current++}},[token]);
+ useEffect(()=>{refresh();const t=setInterval(refresh,15000);return ()=>{clearInterval(t);serial.current++}},[token,!!draft]);
  return <div className="ab"><div className="ab-wrap">
   <div className="ab-row"><h2>对冲套利</h2><small>双腿执行 · USDT 永续</small></div>
-  <div className="ab-legs ab-tabs"><button aria-pressed={n==='A5'} onClick={()=>select('A5')}><b>A5　全市场雷达</b><small>{!books.A5||error?'账户状态未知':books.A5?.connected||books.A5?.position?.length||books.A5?.pending?.length?mode(books.A5.paper)+' · '+status(books.A5):'本地模拟 · 独立扫描'}</small></button><button aria-pressed={n==='A10'} onClick={()=>select('A10')}><b>A10　价差回归</b><small>实时盘口 · 本地模拟</small></button>{names.map(k=><button key={k} aria-pressed={n===k} onClick={()=>select(k)}><b>{k}　{k==='A1'?'配对价差':'资金费率'}</b>
-   <small>{books[k]?.config?mode(books[k].paper)+' · ':''}{status(books[k])}</small></button>)}</div>
+  <div className="ab-legs ab-tabs"><button aria-pressed={n==='A5'} onClick={()=>select('A5')}><b>A5　全市场雷达</b><small>{!books.A5||error?'交易所状态未读取':books.A5?.connected||books.A5?.position?.length||books.A5?.pending?.length?mode(books.A5.paper)+' · '+status(books.A5):'本地模拟 · 独立扫描'}</small></button><button aria-pressed={n==='A10'} onClick={()=>select('A10')}><b>A10　价差回归</b><small>实时盘口 · 本地模拟</small></button>{names.map(k=><button key={k} aria-pressed={n===k} onClick={()=>select(k)}><b>{k}　{k==='A1'?'配对价差':'资金费率'}</b>
+   <small>{books[k]?.connected||books[k]?.position?.length||books[k]?.pending?.length?mode(books[k].paper)+' · '+status(books[k]):'本地模拟 · 独立运行'}</small></button>)}</div>
   {n==='A10'?<SpreadPaper/>:<>
   <section>
-   {secure?<div className="ab-actions"><input type="password" value={token} placeholder="管理口令 · 远程必填" onChange={e=>{setBooks({});setToken(e.target.value)}}/><button onClick={refresh}>刷新账户状态</button></div>:<p className="ab-red">当前为 HTTP，仅可查看公开行情。管理账户请使用 HTTPS 或本机 localhost。</p>}
+   {!secure&&<small className="ab-red">HTTP 会明文传输管理口令和 API 密钥。即使关闭提现，密钥泄露仍可能导致交易损失。建议使用 HTTPS 或可信加密隧道。本地模拟无需口令。</small>}
+   <form className="ab-actions" onSubmit={e=>{e.preventDefault();if(draft===token)refresh();else setToken(draft)}}>
+    <input type="password" autoComplete="off" value={draft} placeholder="管理口令 · 远程必填" onChange={e=>{serial.current++;setBooks({});setError('');setToken('');setDraft(e.target.value)}}/>
+    <button disabled={!secure&&!draft}>{token?'刷新账户状态':'验证并刷新账户'}</button>
+   </form>
    {error&&<p className="ab-red">{error}</p>}
    <small>切换页面不会停止后台。凭据仅在服务内存，重启后需重连并恢复管理。异常暂停时请立即到交易所检查两腿和挂单。</small>
   </section>
   {n==='A5'?<><RadarExecution x={books.A5} token={token} refresh={refresh} request={json} authorized={!!books.A5&&!error}/><Radar/></>:
-   <Panel key={n} n={n} x={books[n]} token={token} refresh={refresh} authorized={!!books[n]&&!error}/>}
+   <>
+    <details key={'account'+n} onToggle={e=>expand(e.currentTarget.open?n:'')} open={!!(expanded===n||books[n]?.connected||books[n]?.position?.length||books[n]?.pending?.length)}>
+     <summary>{n} 自定义行情预览及交易所官方模拟盘与实盘配置 · 不影响本地模拟</summary>
+     <Panel key={n} n={n} x={books[n]} token={token} refresh={refresh} authorized={!!books[n]&&!error} visible={expanded===n}/>
+    </details>
+    <PairLocal key={n} n={n} request={json} Signal={Signal}/>
+   </>}
   </>}
  </div></div>
 }
+
+
 
 

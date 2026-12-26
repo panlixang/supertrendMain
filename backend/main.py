@@ -30,6 +30,7 @@ import structure_exchange
 import arbitrage
 import arb_radar
 import spread_paper
+import pair_paper
 import pattern_trade
 from pattern_router import router as pattern_router
 from ai_learn import router as ai_learn_router
@@ -101,6 +102,7 @@ async def lifespan(app: FastAPI):
     arb_task = asyncio.create_task(arbitrage.worker())
     radar_task = asyncio.create_task(arb_radar.worker())
     spread_task = asyncio.create_task(spread_paper.worker())
+    pair_task = asyncio.create_task(pair_paper.worker())
     try:
         yield
     finally:
@@ -110,7 +112,8 @@ async def lifespan(app: FastAPI):
         arb_task.cancel()
         radar_task.cancel()
         spread_task.cancel()
-        await asyncio.gather(paper_task, structure_task, exchange_task, arb_task, radar_task, spread_task, return_exceptions=True)
+        pair_task.cancel()
+        await asyncio.gather(paper_task, structure_task, exchange_task, arb_task, radar_task, spread_task, pair_task, return_exceptions=True)
     task.cancel()
     pattern_trade.trader.stop()
     ptask.cancel()
@@ -138,6 +141,7 @@ app.include_router(structure_exchange.router)
 app.include_router(arbitrage.router)
 app.include_router(arb_radar.router)
 app.include_router(spread_paper.router)
+app.include_router(pair_paper.router)
 
 frontend_dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 if (frontend_dist / "index.html").is_file() and (frontend_dist / "assets").is_dir():

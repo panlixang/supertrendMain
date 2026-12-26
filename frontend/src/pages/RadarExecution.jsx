@@ -17,7 +17,6 @@ export default function RadarExecution({x,token,refresh,request,authorized}){
  const exchanges=locked?Object.keys(x.hints):selected;
  const cap=locked?x.config.cap:Number(budget);
  const coins=locked?x.config.coins:coinsFrom(symbols);
- const insecure=!window.isSecureContext;
  const ready=exchanges.length>=2&&exchanges.every(e=>fields(e).every(k=>keys[e]?.[k]?.trim()));
  const scope=exchanges.map(e=>labels[e]).join(' / ')+' · 每腿 '+cap+' U · '+(coins.join('、')||'全部符合条件的币种');
  async function act(action){
@@ -38,11 +37,10 @@ export default function RadarExecution({x,token,refresh,request,authorized}){
  }
  return <section>
   <div className="ab-row"><h3>A5 执行开关</h3>
-   <strong className={mode==='live'?'ab-red':'ab-green'}>{modeName[mode]} · {!authorized?'账户状态未知':mode==='local'?'仅本地':x?.running?x.enabled?'自动执行中':'仅管理仓位':tracked?'待核对':x?.connected?'已连接，未启动':'未连接'}</strong>
+   <strong className={mode==='live'?'ab-red':'ab-green'}>{modeName[mode]} · {mode==='local'?'无需账户':!authorized?'账户状态未知':x?.running?x.enabled?'自动执行中':'仅管理仓位':tracked?'待核对':x?.connected?'已连接，未启动':'未连接'}</strong>
   </div>
-  <div className="ab-actions">{Object.keys(modeName).map(k=><button key={k} aria-pressed={mode===k} disabled={busy||locked||insecure&&k!=='local'} onClick={()=>{choose(k);edit({});fail('')}}>{modeName[k]}</button>)}</div>
+  <div className="ab-actions">{Object.keys(modeName).map(k=><button key={k} aria-pressed={mode===k} disabled={busy||locked} onClick={()=>{choose(k);edit({});fail('')}}>{modeName[k]}</button>)}</div>
   <small>本地模拟持续独立运行。交易所执行需连接后单独启动，切换页面不停止。切换环境前请平仓、停止并断开。</small>
-  {insecure&&<p className="ab-red">公网 HTTP 仅支持查看雷达。账户连接请使用 HTTPS 或本机 localhost。</p>}
   {mode!=='local'&&<>
    {mode==='live'&&<p className="ab-red">实盘动用真实资金。双腿并发市价单可能滑点或单腿成交。建议先验证官方模拟盘并限定币种。</p>}
    <fieldset disabled={busy||!authorized}>
