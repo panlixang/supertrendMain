@@ -9,6 +9,7 @@ from contextlib import closing
 from pathlib import Path
 from fastapi import APIRouter, Response
 import radar_feed as feed
+from arb_observe import Tracker
 from radar_feed import D, cf, ms
 
 router=APIRouter(prefix='/api/arb')
@@ -226,7 +227,7 @@ def advance(state,snap,pairs,books):
     state['peak']=max(v,state['peak'])
     state['dd']=max(state['dd'],state['peak']-v)
 
-def cycle():
+def cycle(observer=None):
     global LATEST
     with closing(sqlite3.connect(DB)) as db,db:
         db.execute('CREATE TABLE IF NOT EXISTS paper(id INTEGER PRIMARY KEY,data TEXT)')
@@ -242,6 +243,13 @@ def cycle():
                           for e in pairs[c] if c+'_'+e in books})
             db.execute('INSERT OR REPLACE INTO scans VALUES(?,?)',(now,json.dumps(archive,allow_nan=False),))
             db.execute('DELETE FROM scans WHERE at<?',(now-7*86400000,))
+    if observer:
+        snap['observation']=observer.update(now,snap['checked'],books,pairs)
+        try:
+            with closing(sqlite3.connect(DB)) as store:
+                observer.save(store)
+        except sqlite3.Error:
+            logging.exception('A5 observation save')
     LATEST=dict(snap,account=state)
 
 @router.get('/radar')
@@ -250,9 +258,15 @@ def view(response:Response):
     return LATEST
 
 async def worker():
+    observer=Tracker('A5')
+    try:
+        with closing(sqlite3.connect(DB)) as store:
+            observer.restore(store)
+    except sqlite3.Error:
+        logging.exception('A5 observation restore')
     global LATEST
     while True:
-        try:await asyncio.to_thread(cycle)
+        try:await asyncio.to_thread(cycle,observer)
         except Exception:
             logging.exception('A5 public scan failed')
             LATEST=dict(LATEST,warning='本轮失败，等待下一轮公开行情')

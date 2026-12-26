@@ -17,6 +17,7 @@ import websockets
 from fastapi import APIRouter, Response
 import arb_radar
 import spread_stats as stats
+from arb_observe import Tracker
 from radar_feed import D, calc, fill, ms
 
 router = APIRouter(prefix='/api/arb')
@@ -329,6 +330,8 @@ async def run():
     refresh=0
     with closing(sqlite3.connect(DB)) as db:
         x=restore(db)
+        observer=Tracker('A10')
+        observer.restore(db)
         hours={t:unpack(blob) for t,blob in db.execute('SELECT t,data FROM hourly')}
         initial=unpack(pack(x))
         batch=[]
@@ -363,7 +366,11 @@ async def run():
                 while min(hours)<(t//stats.HOUR-71)*stats.HOUR:
                     del hours[min(hours)]
                 batch.append(f)
-                LATEST=dict(snapshot(x,rows,t,selected,books,source),research=stats.summary(hours))
+                observation=observer.update(t,rows,f['rows'],signal=x['pending'],
+                                            event=x['events'][0] if x['events'] else None)
+                observer.save(db,force=bool(x['pending']))
+                LATEST=dict(snapshot(x,rows,t,selected,books,source),research=stats.summary(hours),
+                            observation=observation)
                 if (len(batch)>=30 or x['signals']!=initial['signals'] or x['skipped']!=initial['skipped']
                         or bool(x['position'])!=bool(initial['position'])):
                     flush(db,initial,batch,x,hours)
@@ -371,6 +378,7 @@ async def run():
                     batch=[]
                 await asyncio.sleep(1)
         finally:
+            observer.save(db,force=True)
             for _,task in tasks.values():
                 task.cancel()
             await asyncio.gather(*(task for _,task in tasks.values()),return_exceptions=True)

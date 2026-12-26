@@ -1,5 +1,6 @@
 ﻿import React,{useEffect,useState} from 'react';
 
+import Opportunity from './Opportunity';
 const label={bn:'币安',bg:'Bitget',ok:'OKX'};
 const fixed=(n,d=2)=>n==null?'—':Number(n).toFixed(d);
 const clock=t=>t?new Date(t).toLocaleTimeString('zh-CN',{hour12:false}):'—';
@@ -69,6 +70,7 @@ export default function SpreadPaper(){
   <p>每笔手续费 6 bp、滑点 2 bp。避开临近结算，未计实际资金费、单腿拒单、强平及排队。切换页面不停止采集。A10 不使用账户密钥，也不向交易所下单。</p></details>
  </section>
  <Research r={d.research}/>
+ <Opportunity data={d.observation} fast/>
  <section><h3>实时价差 · 按预计净空间排序</h3>
  <Table head={['组合','价差 bp','均值 bp','Z','预计净空间 bp','样本','状态']} rows={d.rows.map(r=>[route(r),fixed(r.spread),fixed(r.mean),fixed(r.z),r.samples<120?'—':fixed(r.edge),r.samples+'/120',r.status])}/>
  </section>

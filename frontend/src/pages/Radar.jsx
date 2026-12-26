@@ -1,5 +1,6 @@
 ﻿import React,{useEffect,useState} from 'react';
 
+import Opportunity from './Opportunity';
 const venues={ok:'OKX',bn:'币安',bg:'Bitget'};
 const n=(x,d=2)=>x==null?'—':Number(x).toFixed(d);
 const time=t=>t?new Date(t).toLocaleTimeString('zh-CN',{hour12:false}):'—';
@@ -46,6 +47,7 @@ export default function Radar(){
     <p>预计资金收入打七五折，再扣交易成本和两项风险。距结算 2–30 分钟、扣费后至少 10 bp、压力后仍为正，连续通过三次才模拟开仓。极端跳价可能超过该估计。</p>
    </details>
   </section>
+  <Opportunity data={s.observation}/>
   <section><h3>本地模拟持仓与损益 · USDT</h3>
    {p?<><b>{route(p)}　{p.qty} 枚　已成交 {p.slices} 批　结算 {time(p.settle)}</b>
     <Grid labels={['腿','入场均价','预计平仓均价','估值时间']} rows={[[venues[p.long]+' 多',p.buy,p.closeLong,time(p.markAt)],[venues[p.short]+' 空',p.sell,p.closeShort,time(p.markAt)]]}/>
