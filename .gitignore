@@ -29,3 +29,4 @@ backend/arb-combo.sqlite3*
 backend/pair-paper.sqlite3*
 backend/spread-paper.sqlite3*
 backend/etf-paper.sqlite3*
+backend/strategy-archives/
