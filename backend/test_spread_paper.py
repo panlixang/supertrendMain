@@ -36,6 +36,41 @@ class Spread(unittest.TestCase):
         self.assertEqual(self.x['skipped'],1)
         self.assertFalse(self.x['position'])
 
+    def test_hourly(self):
+        self.now=3*s.stats.HOUR-121500
+        self.warm()
+        self.tick()
+        self.tick(1)
+        self.tick(1)
+        x=s.empty()
+        hours={}
+        for f in self.frames:
+            s.stats.observe(hours,x,s.advance(x,f))
+        r=s.stats.summary(hours)
+        self.assertEqual(len(r['hourly']),2)
+        self.assertEqual(r['hourly'][1]['signals'],1)
+        self.assertEqual(r['hourly'][0]['opened'],1)
+        self.assertAlmostEqual(r['routes'][0]['net'],x['net'])
+        self.assertEqual(r['delay'],1000)
+        self.assertEqual(r['statuses']['预热'],120)
+        with closing(sqlite3.connect(':memory:')) as db:
+            s.restore(db)
+            s.flush(db,s.empty(),self.frames,x,hours)
+            self.assertEqual({t:s.unpack(v) for t,v in db.execute('SELECT * FROM hourly')},hours)
+
+    def test_skip_count(self):
+        self.warm()
+        self.tick(1)
+        self.tick(1)
+        x=s.empty()
+        hours={}
+        for f in self.frames:
+            s.stats.observe(hours,x,s.advance(x,f))
+        r=s.stats.summary(hours)
+        self.assertEqual(r['skipped'],1)
+        self.assertEqual(sum(r['skips'].values()),1)
+        self.assertFalse(r['opened'])
+
     def test_replay(self):
         self.warm()
         self.tick()

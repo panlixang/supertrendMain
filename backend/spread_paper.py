@@ -16,6 +16,7 @@ from pathlib import Path
 import websockets
 from fastapi import APIRouter, Response
 import arb_radar
+import spread_stats as stats
 from radar_feed import D, calc, fill, ms
 
 router = APIRouter(prefix='/api/arb')
@@ -188,7 +189,7 @@ def route(p):
 
 
 def remember(x, row, outcome):
-    x['events'].insert(0,dict(row,outcome=outcome))
+    x['events'].insert(0,dict(row,outcome=outcome,resolved=x['last']))
     del x['events'][50:]
 
 
@@ -269,6 +270,7 @@ def advance(x, f):
     return rows
 
 def restore(db):
+    db.execute('CREATE TABLE IF NOT EXISTS hourly(t INTEGER PRIMARY KEY, data BLOB)')
     db.execute('CREATE TABLE IF NOT EXISTS batches(t INTEGER PRIMARY KEY, payload BLOB)')
     db.execute('CREATE TABLE IF NOT EXISTS ledger(id INTEGER PRIMARY KEY, data BLOB)')
     row=db.execute('SELECT data FROM ledger WHERE id=1').fetchone()
@@ -283,15 +285,20 @@ def unpack(blob):
     return json.loads(zlib.decompress(blob))
 
 
-def flush(db, initial, batch, x):
+def flush(db, initial, batch, x, hours=None):
     with db:
         t=batch[-1]['t']
         db.execute('INSERT INTO batches VALUES(?,?)',(t,pack([initial,batch])))
         db.execute('INSERT OR REPLACE INTO ledger VALUES(1,?)',(pack(x),))
         db.execute('DELETE FROM batches WHERE t<?',(t-86400000,))
+        if hours:
+            for stamp in {f['t']//stats.HOUR*stats.HOUR for f in batch}:
+                db.execute('INSERT OR REPLACE INTO hourly VALUES(?,?)',(stamp,pack(hours[stamp])))
+            db.execute('DELETE FROM hourly WHERE t<?',((t//stats.HOUR-71)*stats.HOUR,))
 
 
 def replay(path):
+    hours={}
     with closing(sqlite3.connect(Path(path).resolve().as_uri()+'?mode=ro',uri=True)) as db:
         x=None
         total=0
@@ -301,11 +308,12 @@ def replay(path):
                 x=initial
                 before={k:x[k] for k in ('count','signals','skipped','net','fees','slip','wins')}
             for f in batch:
-                advance(x,f)
+                stats.observe(hours,x,advance(x,f))
                 total+=1
         if not total:
             return {'frames':0}
-        return dict(frames=total,**{k:x[k]-v for k,v in before.items()},position=x['position'])
+        return dict(frames=total,**{k:x[k]-v for k,v in before.items()},position=x['position'],
+                    research=stats.summary(hours))
 
 
 def snapshot(x,rows,t,selected,books,source):
@@ -321,6 +329,7 @@ async def run():
     refresh=0
     with closing(sqlite3.connect(DB)) as db:
         x=restore(db)
+        hours={t:unpack(blob) for t,blob in db.execute('SELECT t,data FROM hourly')}
         initial=unpack(pack(x))
         batch=[]
         try:
@@ -350,11 +359,14 @@ async def run():
                 t=ms()
                 f=frame(t,selected,books,source)
                 rows=advance(x,f)
+                stats.observe(hours,x,rows)
+                while min(hours)<(t//stats.HOUR-71)*stats.HOUR:
+                    del hours[min(hours)]
                 batch.append(f)
-                LATEST=snapshot(x,rows,t,selected,books,source)
+                LATEST=dict(snapshot(x,rows,t,selected,books,source),research=stats.summary(hours))
                 if (len(batch)>=30 or x['signals']!=initial['signals'] or x['skipped']!=initial['skipped']
                         or bool(x['position'])!=bool(initial['position'])):
-                    flush(db,initial,batch,x)
+                    flush(db,initial,batch,x,hours)
                     initial=unpack(pack(x))
                     batch=[]
                 await asyncio.sleep(1)
@@ -363,7 +375,7 @@ async def run():
                 task.cancel()
             await asyncio.gather(*(task for _,task in tasks.values()),return_exceptions=True)
             if batch and x['last']==batch[-1]['t']:
-                flush(db,initial,batch,x)
+                flush(db,initial,batch,x,hours)
 
 
 async def worker():

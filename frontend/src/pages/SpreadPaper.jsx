@@ -11,6 +11,32 @@ function Table({head,rows}){
   <tbody>{rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j}>{v}</td>)}</tr>)}</tbody>
  </table></div>:<small>暂无记录</small>;
 }
+function Research({r}){
+ if(!r)return null;
+ const checked=r.opened+r.skipped;
+ const percent=(a,b)=>b?fixed(a*100/b,1)+'%':'—';
+ const mature=Object.entries(r.statuses).filter(([k])=>k!=='预热');
+ const total=mature.reduce((n,[,v])=>n+v,0);
+ return <section>
+  <div className="ab-row"><h3>近 72 小时 · 机会与成本</h3><small>含当前小时 · 已采集 {r.hourly.length} 个小时段</small></div>
+  <div className="ab-grid">
+   <div className="ab-stat"><small>有效帧 / 采集帧</small><strong>{r.usable} / {r.frames}</strong></div>
+   <div className="ab-stat"><small>延迟复核通过率</small><strong>{percent(r.opened,checked)}</strong></div>
+   <div className="ab-stat"><small>开仓平均延迟 · 毫秒</small><strong>{r.opened?fixed(r.delay/r.opened,0):'—'}</strong></div>
+   <div className="ab-stat"><small>开仓净空间衰减 · bp</small><strong>{r.opened?fixed(r.decay/r.opened):'—'}</strong></div>
+   <div className="ab-stat"><small>已平仓净收益 · U</small><strong>{r.closed?color(r.net):'—'}</strong></div>
+  </div>
+  <small>至少有一组可估价即为有效帧。预热 {r.statuses['预热']||0} 次，完成预热后评估 {total} 次。同一组合可重复评估，每次只计首个未通过条件。仅空仓且没有待复核信号时选一组。</small>
+  <Table head={['筛选结果','组合评估次数','占比']} rows={mature.sort((a,b)=>b[1]-a[1]).map(([k,v])=>[k,v,percent(v,total)])}/>
+  <details><summary>逐小时记录 · 按事件发生时间统计</summary>
+   <Table head={['小时','有效帧','信号','模拟开仓','放弃','平仓','胜率','净收益 U']} rows={r.hourly.map(b=>[new Date(b.t).toLocaleString(),b.usable,b.signals,b.opened,b.skipped,b.closed,percent(b.wins,b.closed),b.closed?color(b.net):'—'])}/>
+  </details>
+  <details><summary>按交易组合查看收益与风险</summary>
+   <Table head={['组合','信号','开仓','放弃','平仓','胜率','平均持有秒数','毛收益 U','手续费 U','滑点 U','净收益 U','最大单笔亏损 U']} rows={r.routes.map(b=>[route(b),b.signals,b.opened,b.skipped,b.closed,percent(b.wins,b.closed),b.closed?fixed(b.seconds/b.closed,1):'—',...['gross','fee','slip','net','worst'].map(k=>b.closed?color(b[k]):'—')])}/>
+   <Table head={['放弃或平仓原因','次数']} rows={[...Object.entries(r.skips),...Object.entries(r.exits)]}/>
+  </details>
+ </section>
+}
 export default function SpreadPaper(){
  const [data,set]=useState(),[err,fail]=useState('');
  useEffect(()=>{
@@ -42,6 +68,7 @@ export default function SpreadPaper(){
   <p>两边时间差 ≤ 500 毫秒，使用五档成交均价。信号后约 1 秒复核，最多一组。回归至入场均值上方 0.5 个标准差、组合亏损达多腿开仓金额 1% 或持仓 30 分钟触发延迟退出。持仓盘口中断 {d.gaps} 次采样，恢复后优先退出。</p>
   <p>每笔手续费 6 bp、滑点 2 bp。避开临近结算，未计实际资金费、单腿拒单、强平及排队。切换页面不停止采集。A10 不使用账户密钥，也不向交易所下单。</p></details>
  </section>
+ <Research r={d.research}/>
  <section><h3>实时价差 · 按预计净空间排序</h3>
  <Table head={['组合','价差 bp','均值 bp','Z','预计净空间 bp','样本','状态']} rows={d.rows.map(r=>[route(r),fixed(r.spread),fixed(r.mean),fixed(r.z),r.samples<120?'—':fixed(r.edge),r.samples+'/120',r.status])}/>
  </section>
