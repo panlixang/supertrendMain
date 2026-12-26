@@ -2,7 +2,6 @@ import {Exchange} from './Exchange';
 import React, { useMemo, useState } from 'react';
 import sample from './sample.json';
 import { simulate, criteria, threshold } from './strategy.mjs';
-import './structure.css';
 import EthPaper from './EthPaper';
 import V6Paper from './V6Paper';
 

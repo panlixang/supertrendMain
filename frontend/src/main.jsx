@@ -8,7 +8,29 @@ import MarketResearch from './pages/MarketResearch';
 import AiLearnPage from './pages/AiLearnPage';
 import ComboIndicatorPage from './pages/ComboIndicatorPage';
 
-const KStructurePage = React.lazy(() => import('./pages/kstructure/KStructurePage'));
+// Keep the small stylesheet in the entry bundle across lazy route changes.
+import './pages/kstructure/structure.css';
+
+const KStructurePage = React.lazy(async () => {
+  const key = 'k-structure:reload';
+  let page;
+  try {
+    page = await import('./pages/kstructure/KStructurePage');
+  } catch (error) {
+    // An open tab may still reference an old chunk after a deployment.
+    try {
+      if (navigator.onLine && !sessionStorage.getItem(key)) {
+        sessionStorage.setItem(key, '1');
+        window.location.reload();
+      }
+    } catch { /* Private browsing may block storage. Leave manual retry available. */ }
+    throw Object.assign(new Error('K线结构资源加载失败，请检查网络后重新加载页面。'), {
+      cause: error, reloadPage: true,
+    });
+  }
+  try { sessionStorage.removeItem(key); } catch { /* Storage unavailable. */ }
+  return page;
+});
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>

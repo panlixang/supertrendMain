@@ -38,10 +38,10 @@ class RouteErrorBoundary extends Component {
             {String(this.state.err?.stack || "")}
           </pre>
           <button
-            onClick={() => this.setState({ err: null })}
+            onClick={() => this.state.err.reloadPage ? window.location.reload() : this.setState({ err: null })}
             style={{ marginTop: 16, padding: "8px 16px", background: "#00c9a7", color: "#000", border: "none", borderRadius: 6, cursor: "pointer" }}
           >
-            重试
+            {this.state.err.reloadPage ? "重新加载页面" : "重试"}
           </button>
         </div>
       );
