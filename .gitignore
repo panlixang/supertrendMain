@@ -25,3 +25,7 @@ backend/btc-tfm-v6a-paper.sqlite3*
 backend/structure-exchange.sqlite3*
 backend/arbitrage.sqlite3*
 backend/arb-radar.sqlite3*
+backend/arb-combo.sqlite3*
+backend/pair-paper.sqlite3*
+backend/spread-paper.sqlite3*
+backend/etf-paper.sqlite3*

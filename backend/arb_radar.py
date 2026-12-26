@@ -4,6 +4,7 @@ import json
 import logging
 import math
 import sqlite3
+from strategy_archive import ledger, record
 import statistics
 from contextlib import closing
 from pathlib import Path
@@ -235,14 +236,19 @@ def cycle(observer=None):
         row=db.execute('SELECT data FROM paper WHERE id=1').fetchone()
         state=json.loads(row[0]) if row else empty()
         snap,pairs,books=market(state['position'])
+        if '_saved_closed' not in state:
+            ledger(db,'A5',state,'closed','total')
         advance(state,snap,pairs,books)
         now=snap['at']
+        ledger(db,'A5',state,'closed','total')
+        if state['position']:
+            record(db,'A5','position',now,state['position'])
+        record(db,'A5','review',now,snap['checked'])
         db.execute('INSERT OR REPLACE INTO paper VALUES(1,?)',(json.dumps(state,allow_nan=False),))
         if now//60000!=LATEST.get('at',0)//60000:
             archive=dict(snap,books=books,units={c+'_'+e:str(pairs[c][e]['unit']) for c in pairs
                           for e in pairs[c] if c+'_'+e in books})
             db.execute('INSERT OR REPLACE INTO scans VALUES(?,?)',(now,json.dumps(archive,allow_nan=False),))
-            db.execute('DELETE FROM scans WHERE at<?',(now-7*86400000,))
     if observer:
         snap['observation']=observer.update(now,snap['checked'],books,pairs)
         try:

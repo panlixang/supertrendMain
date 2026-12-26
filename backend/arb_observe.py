@@ -6,6 +6,7 @@ from copy import deepcopy
 from decimal import Decimal as D
 
 from radar_feed import fill
+from strategy_archive import record
 
 HOUR = 3600000
 
@@ -17,6 +18,7 @@ class Tracker:
         self.grace = 1500 if self.fast else 29999
         self.state = dict(active=[], recent=[], hours={}, cooldown={}, last=0)
         self.saved = 0
+        self.completed = []
         self.warning = ''
 
     def restore(self, db):
@@ -25,6 +27,7 @@ class Tracker:
             row = db.execute('SELECT data FROM observation WHERE id=1').fetchone()
             if row:
                 self.state = json.loads(zlib.decompress(row[0]))
+                self.completed.extend(p for p in self.state['recent'] if len(p['points'])==len(self.steps))
                 ident=lambda p:(p['at'],p['coin'],p['long'],p['short'])
                 active={ident(p):p for p in self.state['active']}
                 self.state['recent']=[active.get(ident(p),p) for p in self.state['recent']]
@@ -41,7 +44,11 @@ class Tracker:
         try:
             payload = zlib.compress(json.dumps(self.state,allow_nan=False,separators=(',',':')).encode(),1)
             with db:
+                for p in self.completed:
+                    record(db,'A10' if self.fast else 'A5','observation',
+                           (p['at'],p['coin'],p['long'],p['short']),p)
                 db.execute('INSERT OR REPLACE INTO observation VALUES(1,?)',(payload,))
+            self.completed.clear()
             self.saved = t
             if self.warning == '观察记录保存失败':
                 self.warning = ''
@@ -133,6 +140,8 @@ class Tracker:
             elif p['decision']=='等待复核' and t-p['at']>3000:
                 p['decision']='缺少复核结果'
             self.sample(p,t,books,units,current)
+            if len(p['points'])==len(self.steps):
+                self.completed.append(p)
         d['active']=[p for p in d['active'] if len(p['points'])<len(self.steps)]
         d['hours']={k:v for k,v in d['hours'].items() if int(k)>t//HOUR-72}
         d['cooldown']={k:v for k,v in d['cooldown'].items() if v>t}

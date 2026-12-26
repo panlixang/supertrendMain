@@ -26,7 +26,10 @@
 .ab th{color:#93a5b7}
 .ab svg{max-height:230px}
 @media(max-width:650px){.ab-wrap{padding:10px;gap:10px}.ab section,.ab .ab-leg,.ab .ab-stat,.ab button{padding:10px}.ab-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ab-legs{grid-template-columns:1fr}.ab input,.ab select{font-size:16px}.ab-stat strong{font-size:16px}.ab-row select{flex:1}.ab label{font-size:12px}}
-.ab .ab-tabs{grid-template-columns:repeat(4,minmax(0,1fr))}
+.ab .ab-tabs{grid-template-columns:repeat(5,minmax(0,1fr));align-items:stretch}
+.ab .combo-filter{max-width:175px}
+.ab .combo-route{padding:5px 9px;font-size:13px}
+.ab .combo-note{border-left:3px solid #d5ab60;padding-left:12px;color:#e1c99f}
 .ab details summary{cursor:pointer;color:#9cc5db}
 .ab details p{margin-top:10px}
 .ab .ab-scroll th{position:sticky;top:0;background:#121519}

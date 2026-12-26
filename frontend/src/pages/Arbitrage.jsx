@@ -1,6 +1,8 @@
 ﻿import React,{useState,useEffect,useRef} from 'react';
 import './arbitrage.css';
 import Radar from './Radar';
+import Combo from './Combo';
+import StrategyStorage from '../components/StrategyStorage';
 import SpreadPaper from './SpreadPaper';
 import RadarExecution from './RadarExecution';
 import PairLocal from './PairLocal';
@@ -156,7 +158,7 @@ function Panel({n,x,token,refresh,authorized,visible}){
 export default function Arbitrage(){
  const [expanded,expand]=useState('');
  const [draft,setDraft]=useState('');
- const [n,select]=useState('A5'),[token,setToken]=useState(''),[books,setBooks]=useState({}),[error,setError]=useState('');
+ const [n,select]=useState('A11'),[token,setToken]=useState(''),[books,setBooks]=useState({}),[error,setError]=useState('');
  const serial=useRef(0);
  async function refresh(){
   if(!token&&(!secure||draft))return;
@@ -166,12 +168,15 @@ export default function Arbitrage(){
    if(id===serial.current){setBooks(data);setError('')}
   }catch(e){if(id===serial.current)setError(e.message)}
  }
- useEffect(()=>{refresh();const t=setInterval(refresh,15000);return ()=>{clearInterval(t);serial.current++}},[token,!!draft]);
+ useEffect(()=>{if(n==='A11')return;refresh();const t=setInterval(refresh,15000);return ()=>{clearInterval(t);serial.current++}},[token,!!draft,n]);
  return <div className="ab"><div className="ab-wrap">
   <div className="ab-row"><h2>对冲套利</h2><small>双腿执行 · USDT 永续</small></div>
-  <div className="ab-legs ab-tabs"><button aria-pressed={n==='A5'} onClick={()=>select('A5')}><b>A5　全市场雷达</b><small>{!books.A5||error?'交易所状态未读取':books.A5?.connected||books.A5?.position?.length||books.A5?.pending?.length?mode(books.A5.paper)+' · '+status(books.A5):'本地模拟 · 独立扫描'}</small></button><button aria-pressed={n==='A10'} onClick={()=>select('A10')}><b>A10　价差回归</b><small>实时盘口 · 本地模拟</small></button>{names.map(k=><button key={k} aria-pressed={n===k} onClick={()=>select(k)}><b>{k}　{k==='A1'?'配对价差':'资金费率'}</b>
+  <StrategyStorage arb/>
+  <div className="ab-legs ab-tabs">
+   <button aria-pressed={n==='A11'} onClick={()=>select('A11')}><b>A11　跨所套利</b><small>价差 + 资金费 · 模拟</small></button>
+   <button aria-pressed={n==='A5'} onClick={()=>select('A5')}><b>A5　全市场雷达</b><small>{!books.A5||error?'交易所状态未读取':books.A5?.connected||books.A5?.position?.length||books.A5?.pending?.length?mode(books.A5.paper)+' · '+status(books.A5):'本地模拟 · 独立扫描'}</small></button><button aria-pressed={n==='A10'} onClick={()=>select('A10')}><b>A10　价差回归</b><small>实时盘口 · 本地模拟</small></button>{names.map(k=><button key={k} aria-pressed={n===k} onClick={()=>select(k)}><b>{k}　{k==='A1'?'配对价差':'资金费率'}</b>
    <small>{books[k]?.connected||books[k]?.position?.length||books[k]?.pending?.length?mode(books[k].paper)+' · '+status(books[k]):'本地模拟 · 独立运行'}</small></button>)}</div>
-  {n==='A10'?<SpreadPaper/>:<>
+  {n==='A11'?<Combo/>:n==='A10'?<SpreadPaper/>:<>
   <section>
    {!secure&&<small className="ab-red">HTTP 会明文传输管理口令和 API 密钥。即使关闭提现，密钥泄露仍可能导致交易损失。建议使用 HTTPS 或可信加密隧道。本地模拟无需口令。</small>}
    <form className="ab-actions" onSubmit={e=>{e.preventDefault();if(draft===token)refresh();else setToken(draft)}}>

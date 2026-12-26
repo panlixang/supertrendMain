@@ -30,6 +30,8 @@ import trade
 import structure_exchange
 import arbitrage
 import arb_radar
+import arb_combo
+import strategy_storage
 import spread_paper
 import pair_paper
 import pattern_trade
@@ -102,6 +104,8 @@ async def lifespan(app: FastAPI):
     exchange_task = asyncio.create_task(structure_exchange.worker())
     arb_task = asyncio.create_task(arbitrage.worker())
     radar_task = asyncio.create_task(arb_radar.worker())
+    combo_task = asyncio.create_task(arb_combo.worker())
+    storage_task = asyncio.create_task(strategy_storage.worker())
     spread_task = asyncio.create_task(spread_paper.worker())
     pair_task = asyncio.create_task(pair_paper.worker())
     try:
@@ -112,9 +116,11 @@ async def lifespan(app: FastAPI):
         exchange_task.cancel()
         arb_task.cancel()
         radar_task.cancel()
+        combo_task.cancel()
+        storage_task.cancel()
         spread_task.cancel()
         pair_task.cancel()
-        await asyncio.gather(paper_task, structure_task, exchange_task, arb_task, radar_task, spread_task, pair_task, return_exceptions=True)
+        await asyncio.gather(paper_task, structure_task, exchange_task, arb_task, radar_task, combo_task, storage_task, spread_task, pair_task, return_exceptions=True)
     task.cancel()
     pattern_trade.trader.stop()
     ptask.cancel()
@@ -142,8 +148,14 @@ app.include_router(wave_router)
 app.include_router(structure_exchange.router)
 app.include_router(arbitrage.router)
 app.include_router(arb_radar.router)
+app.include_router(arb_combo.router)
 app.include_router(spread_paper.router)
 app.include_router(pair_paper.router)
+
+
+@app.get('/api/strategy/storage')
+def storage_status():
+    return strategy_storage.status()
 
 frontend_dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 if (frontend_dist / "index.html").is_file() and (frontend_dist / "assets").is_dir():

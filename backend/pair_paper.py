@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import sqlite3
+from strategy_archive import ledger, record
 from contextlib import closing
 from pathlib import Path
 
@@ -116,7 +117,11 @@ def step(n,c):
         except Exception:
             x['error']='公开行情缺失或过期，暂停撮合，展示上次记录'
         else:
+            if '_saved_trades' not in x and x['trades']:
+                ledger(db,k,x,'trades','count')
             advance(x,s)
+            record(db,k,'scan',s['at'],dict(signal=s,config=c,position=x['position'],mark=x['mark']))
+        ledger(db,k,x,'trades','count')
         db.execute('INSERT OR REPLACE INTO books VALUES(?,?)',(k,json.dumps(x,allow_nan=False)))
     return x
 

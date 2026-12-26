@@ -10,6 +10,7 @@ from contextlib import closing
 from pathlib import Path
 
 from eth_strategy import H, VERSION, advance, book, fill, signal
+from strategy_archive import change_account
 
 DB = Path(__file__).with_name('eth-paper.sqlite3')
 logger = logging.getLogger(__name__)
@@ -94,10 +95,9 @@ def apply(a, rows, quote):
         advance(a['actual'],s,row,a['enabled'] and timely,quote)
         if eligible and not timely:
             a['missed'] += 1
-        if s['ok'] or not timely or a['actual']['position'] or a['theory']['position']:
-            a['audit'].insert(0,dict(**s,opening=row[1],late=not timely,
-                missed=eligible and not timely,actual=bool(a['actual']['position']),
-                theory=bool(a['theory']['position']),model=VERSION))
+        a['audit'].insert(0,dict(**s,opening=row[1],late=not timely,
+            missed=eligible and not timely,actual=bool(a['actual']['position']),
+            theory=bool(a['theory']['position']),model=VERSION))
     a['revision'] += 1
 
 
@@ -109,7 +109,7 @@ def transaction(change=None, db=DB):
         row = conn.execute('SELECT data FROM account WHERE id=1').fetchone()
         a = json.loads(row[0]) if row else initial()
         if change:
-            change(a)
+            change_account(conn, a, change)
             conn.execute('INSERT OR REPLACE INTO account VALUES(1,?)',
                          (json.dumps(a,allow_nan=False,ensure_ascii=False),))
         conn.commit()

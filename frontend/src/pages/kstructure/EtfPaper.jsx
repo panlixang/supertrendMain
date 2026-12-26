@@ -19,6 +19,7 @@ export default function EtfPaper({sym}){
  const [live,setLive]=useState(!!account),[amount,setAmount]=useState('1000');
  const [feed,setFeed]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [tick,refresh]=useState(0),[focus,locate]=useState(null);
+ const [archive,setArchive]=useState('');
  useEffect(()=>{
   const sync=e=>{if(!e.key||e.key===key)setAccount(read(key))};
   window.addEventListener('storage',sync);
@@ -46,8 +47,18 @@ export default function EtfPaper({sym}){
  const result=useMemo(()=>rows&&valid?simulate(sym,rows,money,start):null,[rows,money,start,valid,sym]);
  const base=useMemo(()=>rows&&valid?simulate(sym,rows,money,start,true):null,[rows,money,start,valid,sym]);
  const bars=useMemo(()=>rows?.map(([date,o,h,l,c])=>[Date.parse(date),o,h,l,c]),[rows]);
+ useEffect(()=>{
+  if(!live||!account||!result||!rows?.length)return;
+  let active=true;
+  setArchive('正在保存模拟快照…');
+  const body={symbol:sym,version,started:account.started,money,date:rows.at(-1)[0],nav:result.nav,orders:result.orders};
+  fetch('/api/structure/etf/archive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),keepalive:true})
+   .then(r=>{if(!r.ok)throw Error();if(active)setArchive('模拟快照已归档至后端')})
+   .catch(()=>{if(active)setArchive('归档失败，请刷新日线重试')});
+  return ()=>{active=false};
+ },[live,account,result,rows,sym,version,money]);
  function toggle(){
-  if(account&&!window.confirm('清除本浏览器 '+sym+' 的模拟起点和记录？'))return;
+  if(account&&!window.confirm('清除本浏览器 '+sym+' 模拟起点？已归档的后端快照会保留。'))return;
   try{
    const next=account?null:{money,started:localTime(Date.now())};
    if(next)localStorage.setItem(key,JSON.stringify(next));else localStorage.removeItem(key);
@@ -67,7 +78,8 @@ export default function EtfPaper({sym}){
    </div>
    {!valid&&<p className="warn">本金范围为 10 至 1 亿美元。</p>}
    {live&&<><small>Yahoo Finance · 纽约时间 17 点后纳入当日日线。按启动后首个可用开盘价开始模拟，成交在当日完整日线发布后显示。{account&&' 启动时间 '+account.started+'（纽约）'}</small>
-    <small>仅在此浏览器保存本金与起点。打开页面时按复权数据重算并补齐，历史修订可能改变模拟结果。未接入券商。</small>
+    <small>本浏览器保存本金与起点。打开模拟页时按复权数据重算并归档成交快照，历史修订可能改变结果。未接入券商。</small>
+    {account&&<small className={archive.includes('失败')?'warn':''}>{archive}</small>}
     {error&&<p role="alert" className="warn">{error}</p>}
     {stale&&<p className="warn">行情已超过 5 天未更新，仅显示旧记录。</p>}</>}
    {!live&&<small>2020-07-01 至 2026-04-28 · 冻结研究数据 · 期末按收盘清仓 · 5 分钟行情计算回撤</small>}

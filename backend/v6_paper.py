@@ -10,6 +10,7 @@ from fastapi import APIRouter, FastAPI, Response, Request, HTTPException
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from eth_api import Command
+from strategy_archive import change_account
 from eth_service import public, market, now_ms
 from v6_strategy import H, Q, VERSION, initial, evaluate, advance, fill, short_tick
 
@@ -25,7 +26,7 @@ def transaction(change=None, db=DB, factory=initial):
         row = conn.execute('SELECT data FROM account WHERE id=1').fetchone()
         a = json.loads(row[0]) if row else factory()
         if change:
-            change(a)
+            change_account(conn, a, change)
             conn.execute('INSERT OR REPLACE INTO account VALUES(1,?)',
                          (json.dumps(a,allow_nan=False,ensure_ascii=False),))
         conn.commit()
@@ -99,7 +100,6 @@ def apply(a,hours,rows,q,strategy=None):
                 a['missed'] += 1
         a.update(last=row[0],signal=s)
         a['audit'].insert(0,dict(**s,late=not timely,enabled=a['enabled']))
-    del a['audit'][192:]
     on_tick(a['actual'],q)
     a['revision'] += 1
 

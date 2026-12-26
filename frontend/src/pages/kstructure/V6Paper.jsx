@@ -81,7 +81,7 @@ export default function V6Paper({v14=false,wave=false}){
   },[busy]);
   async function act(action){
     if(busy)return;
-    if(action==='reset'&&!window.confirm('清空 '+version+' 两本模拟账与全部成交记录？其他账户不受影响。'))return;
+    if(action==='reset'&&!window.confirm('归档并重置 '+version+' 两本模拟账？其他账户不受影响。'))return;
     if(action==='flat'&&!window.confirm('停止新开仓并按最新行情平掉 '+version+' 两本模拟账的持仓？'))return;
     setBusy(true);setNote('');
     try{await request({action,revision:a.revision,amount:action==='reset'?Number(amount):null});setPage(0)}
@@ -140,7 +140,7 @@ export default function V6Paper({v14=false,wave=false}){
       <details><summary>重置 {version} 账户</summary>
         <div className="ks-tools"><label>初始 USDT <input type="number" min="10" max="1000000000" value={amount} onChange={e=>setAmount(e.target.value)}/></label>
         <button disabled={busy||a.enabled||!!positions||!(+amount>=10&&+amount<=1e9)} onClick={()=>act('reset')}>清空并重置</button></div>
-        <small>需先停止并清空持仓。此操作会删除 {version} 两本账的成交记录。</small></details>
+        <small>需先停止并清空持仓。重置前的两本账和成交记录保留在后端归档中。</small></details>
     </section>
     {!document.body.dataset.v6Only&&<div ref={chart}><StructureChart key={book} coin={coin} orders={b.orders} position={p} label={book==='actual'?'本地模拟 · 报价账':'本地模拟 · 理论账'} focus={focus}/></div>}
     {wave&&<WaveMonitor account={a} book={book}/>}

@@ -101,7 +101,6 @@ def apply(a,rows,q,first_rate):
             wave.advance(a['theory'],rows[i-1],row,s,a['enabled'])
             wave.advance(a['actual'],rows[i-1],row,s,a['enabled'] and timely,q,current)
         a['last'] = at
-    del a['audit'][192:]
     wave.tick(a['actual'],q)
     monitor.sample(a)
     a['revision']+=1

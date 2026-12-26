@@ -1,5 +1,10 @@
 ﻿"""Read-only US ETF daily bars. No broker or order endpoints."""
 import json
+import hashlib
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+from urllib.parse import urlsplit
 import math
 import time
 from datetime import datetime, timezone
@@ -8,11 +13,49 @@ from typing import Literal
 from urllib.request import urlopen, Request
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Response, Request as WebRequest
+from pydantic import BaseModel, Field
+from strategy_archive import encode, record
 
 router = APIRouter()
+DB = Path(__file__).with_name('etf-paper.sqlite3')
 _cache = {}
 _locks = {k: Lock() for k in ('SPY', 'QQQ')}
+
+
+class Fill(BaseModel):
+    time: int
+    side: Literal['买入','卖出']
+    price: float
+    qty: float
+    fee: float
+    reason: str = Field(max_length=80)
+
+
+class Snapshot(BaseModel):
+    symbol: Literal['SPY','QQQ']
+    version: str = Field(max_length=30)
+    started: str = Field(max_length=32)
+    money: float = Field(ge=10, le=1e8)
+    date: str = Field(max_length=10)
+    nav: float
+    orders: list[Fill] = Field(max_length=5000)
+
+
+@router.post('/api/structure/etf/archive')
+def archive(body: Snapshot, request: WebRequest):
+    origin = request.headers.get('origin')
+    if (request.headers.get('sec-fetch-site') not in ('same-origin',None) or
+            (origin and urlsplit(origin).netloc.lower()!=request.headers.get('host','').lower())):
+        raise HTTPException(403,'请使用同源页面')
+    data = body.model_dump()
+    try:
+        key = hashlib.sha256(encode(data).encode()).hexdigest()
+    except ValueError:
+        raise HTTPException(422,'数值无效')
+    with closing(sqlite3.connect(DB)) as db, db:
+        record(db,body.symbol,'snapshot',key,data)
+    return {'saved':True}
 
 
 def normalize(result, symbol, now):

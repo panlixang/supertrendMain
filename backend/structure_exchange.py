@@ -20,6 +20,7 @@ import wave_strategy
 import v14_strategy
 from eth_service import now_ms, public
 from structure_venue import Venue, Halt, check, number
+from strategy_archive import execution
 
 router = APIRouter(prefix='/api/structure')
 ROOT = Path(__file__).resolve().parent
@@ -63,6 +64,12 @@ def read():
 def save(state):
     with closing(sqlite3.connect(DB)) as db, db:
         db.execute('CREATE TABLE IF NOT EXISTS execution (id INTEGER PRIMARY KEY,data TEXT NOT NULL)')
+        row = db.execute('SELECT data FROM execution WHERE id=1').fetchone()
+        prior = json.loads(row[0]) if row else {}
+        for name, account in state.items():
+            execution(db, name, prior.get(name), account)
+            if account.get('engine'):
+                del account['engine']['audit'][192:]
         db.execute('INSERT OR REPLACE INTO execution VALUES(1,?)',(json.dumps(state,allow_nan=False),))
 
 

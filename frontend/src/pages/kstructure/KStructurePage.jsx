@@ -3,6 +3,7 @@ import React, { useMemo, useState } from 'react';
 import sample from './sample.json';
 import { simulate, criteria, threshold } from './strategy.mjs';
 import EthPaper from './EthPaper';
+import StrategyStorage from '../../components/StrategyStorage';
 import V6Paper from './V6Paper';
 const EtfPaper=React.lazy(()=>import('./EtfPaper'));
 
@@ -132,6 +133,7 @@ export default function KStructurePage({standalone=false}){
   const [paper,show]=useState(legacyOnly?'v6':'v14');
   const Panel=standalone?React.Fragment:Exchange;
   return <div className="ks"><div className="ks-wrap">
+    {!standalone&&paper&&<StrategyStorage/>}
     <Panel {...(standalone?{}:{paper})}>
     <header>
       <div className="ks-title"><h2>K线结构</h2><strong>{paper?'策略与成交':'历史回测'}</strong></div>

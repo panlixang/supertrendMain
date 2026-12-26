@@ -5,6 +5,7 @@ import json
 import logging
 import math
 import sqlite3
+from strategy_archive import ledger, record
 import statistics
 import zlib
 from http.client import HTTPConnection
@@ -289,13 +290,20 @@ def unpack(blob):
 def flush(db, initial, batch, x, hours=None):
     with db:
         t=batch[-1]['t']
+        if '_saved_trades' not in initial:
+            ledger(db,'A10',dict(initial),'trades','count')
+            for event in initial['events']:
+                record(db,'A10','review',event['signal'],event)
+        ledger(db,'A10',x,'trades','count')
+        for event in x['events']:
+            if event.get('resolved',0)<=initial['last'] and initial.get('_saved_trades') is not None:
+                break
+            record(db,'A10','review',event['signal'],event)
         db.execute('INSERT INTO batches VALUES(?,?)',(t,pack([initial,batch])))
         db.execute('INSERT OR REPLACE INTO ledger VALUES(1,?)',(pack(x),))
-        db.execute('DELETE FROM batches WHERE t<?',(t-86400000,))
         if hours:
             for stamp in {f['t']//stats.HOUR*stats.HOUR for f in batch}:
                 db.execute('INSERT OR REPLACE INTO hourly VALUES(?,?)',(stamp,pack(hours[stamp])))
-            db.execute('DELETE FROM hourly WHERE t<?',((t//stats.HOUR-71)*stats.HOUR,))
 
 
 def replay(path):
@@ -332,7 +340,7 @@ async def run():
         x=restore(db)
         observer=Tracker('A10')
         observer.restore(db)
-        hours={t:unpack(blob) for t,blob in db.execute('SELECT t,data FROM hourly')}
+        hours={t:unpack(blob) for t,blob in db.execute('SELECT t,data FROM hourly ORDER BY t DESC LIMIT 72')}
         initial=unpack(pack(x))
         batch=[]
         try:

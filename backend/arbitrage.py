@@ -14,6 +14,7 @@ import creds
 from structure_exchange import authorize, fingerprint
 from structure_venue import Venue, Halt, check, number, floor_step, D
 from arb_market import settings, legs, scan, now_ms, parallel
+from strategy_archive import execution
 
 router=APIRouter(prefix='/api/arb')
 DB=Path(__file__).with_name('arbitrage.sqlite3')
@@ -39,6 +40,8 @@ def read(n):
 def save(x):
     with closing(sqlite3.connect(DB)) as db,db:
         db.execute('CREATE TABLE IF NOT EXISTS books(name TEXT PRIMARY KEY,data TEXT)')
+        row=db.execute('SELECT data FROM books WHERE name=?',(x['name'],)).fetchone()
+        execution(db,x['name'],json.loads(row[0]) if row else None,x)
         db.execute('INSERT OR REPLACE INTO books VALUES(?,?)',(x['name'],json.dumps(x,allow_nan=False)))
 
 

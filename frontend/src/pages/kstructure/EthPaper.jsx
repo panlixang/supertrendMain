@@ -67,7 +67,7 @@ export default function EthPaper({visible}){
   }
   async function action(kind){
     if(busy)return;
-    if(kind==='reset'&&!window.confirm('重置服务器共享模拟账户并清空两本账？'))return;
+    if(kind==='reset'&&!window.confirm('归档并重置服务器共享模拟账户的两本账？'))return;
     if(kind==='flat'&&!window.confirm('平掉服务器两本模拟账的持仓并停止新开仓？'))return;
     setNotice('');setBusy(true);
     try{
