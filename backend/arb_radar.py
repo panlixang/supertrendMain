@@ -16,6 +16,7 @@ DB=Path(__file__).with_name('arb-radar.sqlite3')
 CACHE={}
 LATEST={'at':0}
 EXECUTION_ROUTE=None
+PUBLIC_PAIRS=(0,{})
 CAP=100
 FEE=.0006
 SLIP=.0002
@@ -60,6 +61,7 @@ def collect(items,fn):
         return {k:v for k,v in pool.map(attempt,items) if v is not None}
 
 def market(p):
+    global PUBLIC_PAIRS
     now=ms()
     def load(k):
         if k.endswith('Spec') and k in CACHE and now-CACHE[k][0]<600000:
@@ -70,6 +72,7 @@ def market(p):
     data=collect(feed.urls,load)
     now=ms()
     pairs=feed.quotes(data,now)
+    PUBLIC_PAIRS=(now,pairs)
     rows=feed.candidates(pairs,now)
     ranking=sorted([dict(coin=c,ex=e,rate=v['rate'],when=v['ft']) for c,g in pairs.items()
                     for e,v in g.items() if len(g)>1],key=lambda x:-abs(x['rate']))[:20]

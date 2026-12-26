@@ -1,6 +1,7 @@
 ﻿import React,{useState,useEffect,useRef} from 'react';
 import './arbitrage.css';
 import Radar from './Radar';
+import SpreadPaper from './SpreadPaper';
 import RadarExecution from './RadarExecution';
 
 const names=['A1','A2'];
@@ -165,8 +166,9 @@ export default function Arbitrage(){
  useEffect(()=>{refresh();const t=setInterval(refresh,15000);return ()=>{clearInterval(t);serial.current++}},[token]);
  return <div className="ab"><div className="ab-wrap">
   <div className="ab-row"><h2>对冲套利</h2><small>双腿执行 · USDT 永续</small></div>
-  <div className="ab-legs ab-tabs"><button aria-pressed={n==='A5'} onClick={()=>select('A5')}><b>A5　全市场雷达</b><small>{!books.A5||error?'账户状态未知':books.A5?.connected||books.A5?.position?.length||books.A5?.pending?.length?mode(books.A5.paper)+' · '+status(books.A5):'本地模拟 · 独立扫描'}</small></button>{names.map(k=><button key={k} aria-pressed={n===k} onClick={()=>select(k)}><b>{k}　{k==='A1'?'配对价差':'资金费率'}</b>
+  <div className="ab-legs ab-tabs"><button aria-pressed={n==='A5'} onClick={()=>select('A5')}><b>A5　全市场雷达</b><small>{!books.A5||error?'账户状态未知':books.A5?.connected||books.A5?.position?.length||books.A5?.pending?.length?mode(books.A5.paper)+' · '+status(books.A5):'本地模拟 · 独立扫描'}</small></button><button aria-pressed={n==='A10'} onClick={()=>select('A10')}><b>A10　价差回归</b><small>实时盘口 · 本地模拟</small></button>{names.map(k=><button key={k} aria-pressed={n===k} onClick={()=>select(k)}><b>{k}　{k==='A1'?'配对价差':'资金费率'}</b>
    <small>{books[k]?.config?mode(books[k].paper)+' · ':''}{status(books[k])}</small></button>)}</div>
+  {n==='A10'?<SpreadPaper/>:<>
   <section>
    {secure?<div className="ab-actions"><input type="password" value={token} placeholder="管理口令 · 远程必填" onChange={e=>{setBooks({});setToken(e.target.value)}}/><button onClick={refresh}>刷新账户状态</button></div>:<p className="ab-red">当前为 HTTP，仅可查看公开行情。管理账户请使用 HTTPS 或本机 localhost。</p>}
    {error&&<p className="ab-red">{error}</p>}
@@ -174,6 +176,8 @@ export default function Arbitrage(){
   </section>
   {n==='A5'?<><RadarExecution x={books.A5} token={token} refresh={refresh} request={json} authorized={!!books.A5&&!error}/><Radar/></>:
    <Panel key={n} n={n} x={books[n]} token={token} refresh={refresh} authorized={!!books[n]&&!error}/>}
+  </>}
  </div></div>
 }
+
 
