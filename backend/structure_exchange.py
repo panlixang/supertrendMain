@@ -32,7 +32,7 @@ CACHE = {}
 CHECKED = {}
 
 
-def authorize(request):
+def authorize(request, *, allow_http=False):
     host = request.url.hostname
     origin = request.headers.get('origin')
     if (request.headers.get('sec-fetch-site') not in (None,'same-origin') or
@@ -42,14 +42,14 @@ def authorize(request):
     local = (host in ('localhost','127.0.0.1','::1') and request.client and
              request.client.host in ('127.0.0.1','::1') and
              not any(k in request.headers for k in ('forwarded','x-forwarded-for','x-real-ip')))
-    if not local and request.url.scheme!='https':
+    if not local and request.url.scheme!='https' and not allow_http:
         raise HTTPException(403,'远程管理需要 HTTPS')
     if token:
         if len(token)<16 or not secrets.compare_digest(token.encode(),request.headers.get('x-structure-token','').encode()):
             raise HTTPException(403,'请填写服务端配置的管理口令（至少16位）')
         return
     if not local:
-        raise HTTPException(403,'远程管理请先在服务端设置 STRUCTURE_ADMIN_TOKEN 并使用 HTTPS')
+        raise HTTPException(403,'远程管理请先在服务端设置 STRUCTURE_ADMIN_TOKEN')
 
 
 def read():
@@ -219,7 +219,7 @@ def command(state,b):
 
 @router.get('/account')
 def status(request:Request,response:Response):
-    authorize(request)
+    authorize(request,allow_http=True)
     response.headers['Cache-Control']='no-store'
     with LOCK:
         return view(read())
@@ -227,7 +227,7 @@ def status(request:Request,response:Response):
 
 @router.post('/account')
 async def update(request:Request):
-    authorize(request)
+    authorize(request,allow_http=True)
     if request.headers.get('content-type','').split(';')[0]!='application/json':
         raise HTTPException(415,'请求格式错误')
     b=await request.json()

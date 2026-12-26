@@ -14,7 +14,7 @@ export function Exchange({paper,children}){
  const x=accounts[name],coin=coins[name],active=!!coins[paper],locked=x?.connected;
  const selected=locked?x.exchange:exchange,sim=locked?x.paper:demo;
  useEffect(()=>{if(coins[paper])setName(paper);edit(blank);locate(null);setCap('100');setDemo(true)},[paper]);
- const unsafe=!window.isSecureContext;
+ const unsafe=window.location.protocol==='http:'&&!window.isSecureContext;
  async function request(action,extra={}){
   const id=++serial.current;
   if(action)setBusy(true);
@@ -28,10 +28,10 @@ export function Exchange({paper,children}){
   finally{if(action)setBusy(false)}
  }
  useEffect(()=>{
-  if(busy||unsafe)return;
+  if(busy||(unsafe&&(!remote||!accounts.v14)))return;
   const timer=setInterval(()=>request(),8000);
   return ()=>clearInterval(timer);
- },[busy,token,unsafe]);
+ },[busy,token,unsafe,remote,!!accounts.v14]);
  useEffect(()=>{if(!unsafe)request()},[]);
  function act(action){
   const confirm=(action==='clear'?'已核对空仓':sim?'模拟':'实盘')+coin;
@@ -53,8 +53,8 @@ export function Exchange({paper,children}){
     return <small key={k} className={a&&!a.paper&&a.exchange?'loss':''}>{c}　{a?.exchange?channel(a):'未连接'} · {a?.armed?a.enabled?'运行中':'仅管理持仓':a?.position||a?.pending?'待核对':'未运行'}</small>
    })}</div>
    <small>切换视图或策略不停止后台任务。两套策略分别配置，请使用专用子账户，避免和其他页面操作同一合约。</small>
-   {remote&&unsafe&&<p className="warn">交易所连接需要 HTTPS 或本机 localhost。</p>}
-   {remote&&active&&name===paper&&<fieldset disabled={busy||unsafe}>
+   {remote&&unsafe&&<p className="warn">HTTP 不加密。管理口令、API 密钥和交易指令可能被截获或篡改。建议使用 HTTPS，尤其是实盘。填好管理口令后点「刷新状态」。</p>}
+   {remote&&active&&name===paper&&<fieldset disabled={busy}>
     <div className="ks-tools">
      <b>{coin}USDT 永续</b>
      <select aria-label="交易所" disabled={locked} value={selected} onChange={e=>{choose(e.target.value);edit(blank)}}>

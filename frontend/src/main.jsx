@@ -7,6 +7,7 @@ import PatternPage from './pages/PatternPage';
 import MarketResearch from './pages/MarketResearch';
 import AiLearnPage from './pages/AiLearnPage';
 import ComboIndicatorPage from './pages/ComboIndicatorPage';
+import Arbitrage from './pages/Arbitrage';
 
 // Keep the small stylesheet in the entry bundle across lazy route changes.
 import './pages/kstructure/structure.css';
@@ -43,6 +44,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         <Route path="/" element={<Layout />}>
           <Route index element={<HomePage />} />
           <Route path="pattern" element={<PatternPage />} />
+          <Route path="arbitrage" element={<Arbitrage />} />
           <Route path="market-research" element={<MarketResearch />} />
           <Route path="k-structure" element={
             <React.Suspense fallback={<div>加载历史回测…</div>}>

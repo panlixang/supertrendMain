@@ -35,6 +35,20 @@ class Exchange(unittest.TestCase):
             api.authorize(request({'x-structure-token':token}))
             self.assertRaises(HTTPException,api.authorize,request({'x-structure-token':token,'sec-fetch-site':'cross-site'}))
 
+    def test_remote_http_structure_only(self):
+        token='testing-local-token'
+        def req(value,origin='http://test:8000'):
+            return Request(dict(type='http',scheme='http',path='/api/structure/account',
+                headers=[(b'host',b'test:8000'),(b'origin',origin.encode()),(b'x-structure-token',value.encode())],
+                client=('10.0.0.3',4000),server=('test',8000),query_string=b''))
+        with patch.dict(os.environ,STRUCTURE_ADMIN_TOKEN=token):
+            self.assertRaises(HTTPException,api.authorize,req(token))
+            self.assertIn('v14',api.status(req(token),api.Response()))
+            for r in [req(''),req('incorrect'),req(token,'http://other')]:
+                self.assertRaises(HTTPException,api.status,r,api.Response())
+        with patch.dict(os.environ,STRUCTURE_ADMIN_TOKEN=''):
+            self.assertRaises(HTTPException,api.status,req(''),api.Response())
+
     def test_routing(self):
         for ex in ['okx','bitget']:
             for sim in [True,False]:

@@ -1,0 +1,33 @@
+﻿.ab{overflow:auto;flex:1;min-height:0;color:#e9eef4;font-size:14px;line-height:1.6}
+.ab-wrap{max-width:1120px;margin:auto;padding:24px;display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+.ab section,.ab button,.ab input,.ab select,.ab-leg,.ab-stat{border:1px solid #293039;border-radius:10px;background:#121519;color:inherit;padding:10px 14px;font:inherit;min-width:0;max-width:100%}
+.ab section{padding:20px;display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.ab fieldset{padding:0;border:none;display:grid;gap:12px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.ab input,.ab select,.ab-stat,.ab-leg{background:#0c1014}
+.ab label,.ab small,.ab p{color:#aab5bf;font-size:13px;overflow-wrap:anywhere}
+.ab input,.ab select{display:block;width:100%}
+.ab select,.ab-actions input{max-width:240px}
+.ab button{cursor:pointer;font-weight:600}
+.ab button[aria-pressed=true],.ab button:hover:enabled{color:#42dec3;border-color:#19b7a0;background:#0c2826}
+.ab button:disabled{opacity:.42;cursor:default}
+.ab .ab-green{color:#3bdac0}
+.ab .ab-red{color:#ff828e}
+.ab .ab-go{background:#16b9a0;color:#071518}
+.ab-row,.ab-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.ab-row{justify-content:space-between}
+.ab-grid,.ab-legs,.ab-keys{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(164px,100%),1fr));align-items:center}
+.ab-legs{grid-template-columns:repeat(2,minmax(0,1fr))}
+.ab-legs button{text-align:left;padding:14px}
+.ab-legs small,.ab-stat strong{display:block}
+.ab-stat strong{font-size:20px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.ab-scroll{overflow:auto;max-height:340px}
+.ab table{width:100%;white-space:nowrap;text-align:left;font-size:13px;border-collapse:collapse}
+.ab th,.ab td{padding:9px;border-bottom:1px solid #28343d}
+.ab th{color:#93a5b7}
+.ab svg{max-height:230px}
+@media(max-width:650px){.ab-wrap{padding:10px;gap:10px}.ab section,.ab .ab-leg,.ab .ab-stat,.ab button{padding:10px}.ab-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ab-legs{grid-template-columns:1fr}.ab input,.ab select{font-size:16px}.ab-stat strong{font-size:16px}.ab-row select{flex:1}.ab label{font-size:12px}}
+.ab .ab-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}
+.ab details summary{cursor:pointer;color:#9cc5db}
+.ab details p{margin-top:10px}
+.ab .ab-scroll th{position:sticky;top:0;background:#121519}
+@media(max-width:650px){.ab .ab-tabs{grid-template-columns:1fr 1fr}.ab-tabs button:first-child{grid-column:1/-1}}

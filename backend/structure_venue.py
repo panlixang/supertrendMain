@@ -29,9 +29,12 @@ def floor_step(value, step):
 
 
 class Venue:
+    def supports(self, coin):
+        return coin in ('ETH', 'BTC')
+
     def __init__(self, credential, coin):
         check(credential.configured and isinstance(credential.paper, bool), '未配置密钥')
-        check(credential.exchange in ('okx', 'bitget') and coin in ('ETH', 'BTC'), '交易渠道错误')
+        check(credential.exchange in ('okx', 'bitget') and self.supports(coin), '交易渠道错误')
         self.key = credential
         self.bg = credential.exchange == 'bitget'
         self.symbol = coin + 'USDT'
