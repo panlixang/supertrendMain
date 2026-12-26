@@ -43,7 +43,7 @@ export function Exchange({paper,children}){
  }
  const ready=x?.connected&&name===paper;
  return <>
-  <section className="ks-ex">
+  {paper==='SPY'||paper==='QQQ'?<section><header><h3>美股 ETF · 本地模拟</h3><strong>USD · 仅做多</strong></header><small>独立模拟资金，不连接加密交易所。切换视图不会停止 ETH / BTC 后台任务。</small></section>:<section className="ks-ex">
    <header><h3>交易所配置</h3><div className="ks-tools">
     <button aria-pressed={!remote} onClick={()=>setRemote(false)}>本地模拟</button>
     <button aria-pressed={remote} onClick={()=>setRemote(true)}>交易所执行</button>
@@ -80,7 +80,7 @@ export function Exchange({paper,children}){
    </fieldset>}
    {remote&&error&&<p role="alert" className="warn">{error}</p>}
    {!active&&<small>旧版和历史回测仅供本地使用。</small>}
-  </section>
+  </section>}
   {children[0]}
   {remote&&active?<div className="ks-paper">
    <section><header><h3>{coin} · {name==='wave'?'浪形 V6-A':'V14-A'}　{ready?channel(x):'等待连接'}</h3>

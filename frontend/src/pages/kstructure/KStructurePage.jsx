@@ -4,6 +4,7 @@ import sample from './sample.json';
 import { simulate, criteria, threshold } from './strategy.mjs';
 import EthPaper from './EthPaper';
 import V6Paper from './V6Paper';
+const EtfPaper=React.lazy(()=>import('./EtfPaper'));
 
 const pct = n => (100*n).toFixed(2)+'%';
 const stamp = t => new Date(t).toISOString().slice(0,16).replace('T',' ');
@@ -137,6 +138,7 @@ export default function KStructurePage({standalone=false}){
       <div className="ks-tabs">
         {!legacyOnly&&<button aria-pressed={paper==='v14'} onClick={()=>show('v14')}>ETH · V14-A 多空</button>}
         {!legacyOnly&&<button aria-pressed={paper==='wave'} onClick={()=>show('wave')}>BTC · 浪形结构 V6-A</button>}
+        {!standalone&&['SPY','QQQ'].map(sym=><button key={sym} aria-pressed={paper===sym} onClick={()=>show(sym)}>{sym} · {sym==='SPY'?'V14-B':'V14-F'}</button>)}
         <button aria-pressed={paper==='v6'} onClick={()=>show('v6')}>V6-C 旧版模拟</button>
         {!standalone&&<button aria-pressed={paper===true} onClick={()=>show(true)}>ETH 旧版模拟盘</button>}
         <button aria-pressed={!paper} onClick={()=>show(false)}>D4-S 历史回测</button>
@@ -145,6 +147,7 @@ export default function KStructurePage({standalone=false}){
     <>
     {(paper==='v14'||paper==='v6'||paper==='wave')&&<V6Paper key={paper} wave={paper==='wave'} v14={paper==='v14'}/>}
     <EthPaper visible={paper===true}/>
+    {['SPY','QQQ'].includes(paper)&&<React.Suspense fallback={<section>加载美股日线…</section>}><EtfPaper key={paper} sym={paper}/></React.Suspense>}
     {!paper&&<Historical/>}
     </>
     </Panel>
