@@ -3,7 +3,7 @@ from bisect import bisect_left
 from collections import Counter
 from datetime import datetime, timezone
 
-from research_eth_tfm import SPLIT, STEP, aggregate, aligned_history, replay, signals
+from research_eth_tfm import MIN_TARGET_ROOM, SPLIT, STEP, aggregate, aligned_history, replay, signals, target_room
 
 
 def comparison_orders(rows):
@@ -41,8 +41,8 @@ def comparison_orders(rows):
         confirmation_close = rows[i - 1][4]
         if side * (target - confirmation_close) >= side * (confirmation_close - stop):
             variants['Minimum 1R at confirmation'][0][i] = side, stop, target, weight
-        room = side * (target / confirmation_close - 1)
-        for label, minimum in (('At least 1% to target', .01), ('At least 2% to target', .02)):
+        room = target_room((side, stop, target, weight), confirmation_close)
+        for label, minimum in (('At least 1% to target', MIN_TARGET_ROOM), ('At least 2% to target', .02)):
             if room >= minimum:
                 variants[label][0][i] = side, stop, target, weight
         variants['E stop with 0.1-wave buffer'][0][i] = side, end - side * .1 * amplitude, target, weight

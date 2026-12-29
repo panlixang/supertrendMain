@@ -10,6 +10,7 @@ from wave_strategy import category, main_form, timing, turns
 STEP = 900_000
 FEE = .0005
 PAPER_SLIPPAGE = .0002
+MIN_TARGET_ROOM = .01
 SPLIT = int(datetime(2026, 5, 4, tzinfo=timezone.utc).timestamp() * 1000)
 DATA = Path(__file__).resolve().parent / 'backtest/data/ETH_2025_2026_15m.json'
 PLANS = ('E', 'E+TFM weights', 'E+simple proxy', 'E+15m', 'C', 'C+half', '62%+half', '78.6%')
@@ -124,6 +125,17 @@ def signals(rows, size, structures=None):
                     if valid and low <= price < close:
                         out[plan][fill] = signal
     return out
+
+
+def target_room(order, confirmation_close):
+    side, _, target, _ = order
+    return side * (target / confirmation_close - 1)
+
+
+def strong_confirmation(side, row):
+    _, opening, high, low, close = row
+    body = side * (close - opening)
+    return body > 0 and body >= .5 * (high - low)
 
 
 def paper_entry(order, opening, cash, slippage, streak):

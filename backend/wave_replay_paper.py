@@ -1,6 +1,7 @@
 """Persistent forward simulation for the standalone 15m wave page."""
 import asyncio
 from contextlib import closing
+from functools import cache
 import json
 import math
 from pathlib import Path
@@ -12,7 +13,8 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from eth_service import now_ms, public
-from research_eth_tfm import FEE, PAPER_SLIPPAGE, STEP, paper_entry, paper_exit, paper_pnl, signals, turns
+from research_eth_tfm import (FEE, MIN_TARGET_ROOM, PAPER_SLIPPAGE, STEP,
+                              paper_entry, paper_exit, paper_pnl, signals, strong_confirmation, target_room, turns)
 
 
 DB = Path(__file__).with_name('wave-replay-paper.sqlite3')
@@ -20,7 +22,7 @@ router = APIRouter(prefix='/api/eth-wave/paper', tags=['15m wave forward paper']
 
 
 class Command(BaseModel):
-    action: Literal['start', 'stop', 'flat', 'reset']
+    action: Literal['start', 'stop', 'flat', 'reset', 'compare', 'confirm_compare']
     revision: int = Field(ge=0)
     symbol: str = Field(default='ETHUSDT', max_length=24)
     amount: float = Field(default=10000, ge=1, le=100_000_000)
@@ -31,6 +33,23 @@ def initial(symbol='ETHUSDT', amount=10000, revision=0):
                 maxDrawdown=0, fees=0, revision=revision, enabled=False, started=None,
                 firstEntry=None, lastClosed=None, lastEntryCheck=None, position=None,
                 trades=[], streak=0, error='', price=None, wins=0, closed=0)
+
+
+def books(a):
+    comparison = a.get('comparison')
+    return (a, *comparison.values()) if comparison else (a,)
+
+
+def start(a, now):
+    a.update(enabled=True, started=a['started'] or now, firstEntry=(now // STEP + 1) * STEP, error='')
+
+
+def add_books(a, now, *names):
+    comparison = a.setdefault('comparison', {})
+    for name in names:
+        book = initial(a['symbol'], a['initial'])
+        start(book, now)
+        comparison[name] = book
 
 
 def transaction(change=None):
@@ -80,6 +99,26 @@ def close(a, reference, reason, timestamp):
 
 
 def apply(a, rows, now):
+    @cache
+    def latest_signal():
+        structures = {}
+        index = len(rows) - 1
+        order = signals(rows, 1, structures)['E+TFM weights'].get(index)
+        return (order, structures[index], target_room(order, rows[-2][4])) if order else None
+
+    filtered = a.get('comparison', {}).get('filtered')
+    confirmed = a.get('comparison', {}).get('confirmed')
+    for book in books(a):
+        if book['enabled'] or book['position']:
+            try:
+                advance(book, rows, now, latest_signal, minimum=MIN_TARGET_ROOM if book is filtered else 0,
+                        require_confirmation=book is confirmed)
+            except ValueError as exc:
+                book['error'] = str(exc)
+    a['revision'] += 1
+
+
+def advance(a, rows, now, signal, minimum=0, require_confirmation=False):
     opening_time, opening, *_ = rows[-1]
     if opening_time != now // STEP * STEP or (a['lastClosed'] is not None and opening_time <= a['lastClosed']):
         raise ValueError('行情已过期，等待下一次更新')
@@ -100,25 +139,35 @@ def apply(a, rows, now):
         a['lastEntryCheck'] = opening_time
         if (a['enabled'] and a['position'] is None and opening_time >= a['firstEntry']
                 and now - opening_time < 120_000):
-            structures = {}
-            orders = signals(rows, 1, structures)['E+TFM weights']
-            index = len(rows) - 1
-            if index in orders:
-                entry = paper_entry(orders[index], opening, a['cash'], PAPER_SLIPPAGE, a['streak'])
+            setup = signal()
+            if setup and (not minimum or setup[2] >= minimum):
+                order, structure, room = setup
+                accepted = not require_confirmation or strong_confirmation(order[0], rows[-2])
+                entry = paper_entry(order, opening, a['cash'], PAPER_SLIPPAGE, a['streak']) if accepted else None
                 if entry:
                     side, stop, target, fill, qty, weight, _ = entry
                     fee = fill * qty * FEE
                     a['fees'] += fee
                     a['position'] = dict(side=side, stop=stop, target=target, entry=fill,
                                          qty=qty, weight=weight, entryFee=fee, entryTime=opening_time,
-                                         **structures[index])
+                                         targetRoom=room, **structure)
     mark(a, rows[-1][4])
     a['error'] = ''
-    a['revision'] += 1
 
 
 def view(a):
-    return {**a, 'trades': a['trades'][:100]}
+    comparison = a.get('comparison')
+    result = {**a, 'trades': a['trades'][:100], 'anyPosition': any(b['position'] for b in books(a))}
+    if comparison:
+        baseline = comparison['baseline']
+        excluded = [t for t in baseline['trades'] if t['targetRoom'] < MIN_TARGET_ROOM]
+        result['comparison'] = {
+            **{name: {**b, 'trades': b['trades'][:100]} for name, b in comparison.items()},
+            'excluded': dict(count=len(excluded), wins=sum(t['pnl'] > 0 for t in excluded),
+                             losses=sum(t['pnl'] < 0 for t in excluded), pnl=sum(t['pnl'] for t in excluded)),
+            'minimum': MIN_TARGET_ROOM,
+        }
+    return result
 
 
 @router.get('')
@@ -140,11 +189,11 @@ def control(body: Command, request: Request):
             raise ValueError('请输入有效交易对和起始资金')
         if body.revision != before['revision']:
             raise ValueError('账户已更新，请刷新后重试')
-        if body.action == 'start':
+        if body.action in ('start', 'compare', 'confirm_compare'):
             rows = market(symbol)
             if len(turns(rows[:-1])[0]) < 64:
                 raise ValueError('该交易对历史转折不足，暂不能启动')
-        if body.action == 'flat' and before['position']:
+        if body.action == 'flat' and any(b['position'] for b in books(before)):
             quote = public('ticker/price?symbol=' + symbol)
             quote_at, price = int(quote['time']), float(quote['price'])
             if quote['symbol'] != symbol or not 0 < price < math.inf or abs(now_ms()-quote_at) > 60_000:
@@ -154,20 +203,35 @@ def control(body: Command, request: Request):
             if a['revision'] != body.revision:
                 raise ValueError('账户已更新，请刷新后重试')
             if body.action == 'reset':
-                if a['enabled'] or a['position']:
+                if a['enabled'] or any(b['position'] for b in books(a)):
                     raise ValueError('请先停止模拟并平仓')
-                a.update(initial(body.symbol, body.amount, a['revision'] + 1))
+                a.clear()
+                a.update(initial(body.symbol, body.amount, body.revision + 1))
                 return
+            if body.action == 'compare':
+                if not a['enabled'] or a.get('comparison'):
+                    raise ValueError('请先启动模拟，且只能开启一次对照')
+                add_books(a, now_ms(), 'baseline', 'filtered', 'confirmed')
+            elif body.action == 'confirm_compare':
+                comparison = a.get('comparison')
+                if not a['enabled'] or not comparison or 'confirmed' in comparison:
+                    raise ValueError('请在运行中的对照账户开启确认柱对照')
+                add_books(a, now_ms(), 'confirmationBaseline', 'confirmed')
             if body.action == 'start' and not a['enabled']:
-                if a['started'] is None:
+                first = a['started'] is None
+                if first:
                     a.update(initial(symbol, body.amount, a['revision']))
                 now = now_ms()
-                a.update(enabled=True, started=a['started'] or now, firstEntry=(now // STEP + 1) * STEP, error='')
+                for book in books(a):
+                    start(book, now)
+                if first:
+                    add_books(a, now, 'baseline', 'filtered', 'confirmed')
             elif body.action in ('stop', 'flat'):
-                a['enabled'] = False
-                if body.action == 'flat' and a['position']:
-                    close(a, price, '手动模拟平仓', quote_at)
-                    mark(a, price)
+                for book in books(a):
+                    book['enabled'] = False
+                    if body.action == 'flat' and book['position']:
+                        close(book, price, '手动模拟平仓', quote_at)
+                        mark(book, price)
             a['revision'] += 1
 
         return view(transaction(change))
@@ -179,7 +243,7 @@ def control(body: Command, request: Request):
 
 def poll():
     before = transaction()
-    if not (before['enabled'] or before['position']):
+    if not (before['enabled'] or any(b['position'] for b in books(before))):
         return
     error = ''
     try:
@@ -193,12 +257,10 @@ def poll():
         if a['revision'] != before['revision']:
             return False
         if not error:
-            try:
-                apply(a, rows, now_ms())
-            except ValueError as exc:
-                a['error'] = str(exc)
+            apply(a, rows, now_ms())
         else:
-            a['error'] = error
+            for book in books(a):
+                book['error'] = error
 
     transaction(change)
 

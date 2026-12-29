@@ -6,6 +6,27 @@ const price = value => value.toLocaleString('en-US', { maximumSignificantDigits:
 const pct = value => `${(value * 100).toFixed(2)}%`;
 const stamp = value => new Date(value).toISOString().slice(0, 16).replace('T', ' ');
 
+function Comparison({ comparison }) {
+  const { baseline, filtered, confirmed, confirmationBaseline, minimum, excluded } = comparison;
+  const first = (Math.floor(baseline.started / 900000) + 1) * 900000;
+  const rows = [['原规则', baseline], [`目标空间 ≥ ${pct(minimum)}`, filtered]];
+  if (confirmationBaseline) rows.push(['原规则（确认柱同期）', confirmationBaseline]);
+  if (confirmed) rows.push(['确认柱实体 ≥ 50%', confirmed]);
+  return <details open style={{ marginTop: 12 }}>
+    <summary>并行对照 · {stamp(first)} UTC 起跟踪 · 同起始资金</summary>
+    <div className="ks-scroll"><table>
+      <thead><tr>{['规则', '跟踪起点 UTC', '净值 (USDT)', '净收益率', '最大回撤', '平仓笔数', '胜率', '手续费 (USDT)', '当前持仓'].map(label => <th key={label}>{label}</th>)}</tr></thead>
+      <tbody>{rows.map(([label, book]) => <tr key={label}>
+        <td>{label}</td><td>{stamp((Math.floor(book.started / 900000) + 1) * 900000)}</td><td>{money(book.equity)}</td><td>{pct(book.equity / book.initial - 1)}</td>
+        <td>{pct(book.maxDrawdown)}</td><td>{book.closed}</td><td>{book.closed ? pct(book.wins / book.closed) : '—'}</td>
+        <td>{money(book.fees)}</td><td>{book.position ? book.position.side > 0 ? '多' : '空' : '空仓'}</td>
+      </tr>)}</tbody>
+    </table></div>
+    <small>原规则已平仓的低目标空间交易 · {excluded.count} 笔 · 盈 {excluded.wins} / 亏 {excluded.losses} · 合计净盈亏 {money(excluded.pnl)} USDT</small>
+    {rows.filter(([, book]) => book.error).map(([label, book]) => <small key={label} role="alert">{label} · {book.error}</small>)}
+  </details>;
+}
+
 async function accountRequest(options) {
   const response = await fetch(url, options);
   const data = await response.json();
@@ -75,7 +96,7 @@ export default function WavePaperAccount({ symbol }) {
 
   const p = account?.position;
   const started = account?.started != null;
-  const status = account?.enabled ? '运行中' : p ? '停止开仓，继续管理持仓' : started ? '已停止' : '未启动';
+  const status = account?.enabled ? '运行中' : account?.anyPosition ? '停止开仓，继续管理持仓' : started ? '已停止' : '未启动';
   const validAmount = Number(amount) >= 1 && Number(amount) <= 100_000_000;
   return <section>
     <header><div className="ks-title"><h3>独立模拟账户</h3><strong>{status}</strong></div>
@@ -91,10 +112,13 @@ export default function WavePaperAccount({ symbol }) {
           style={{ width: 125, padding: '7px 9px', background: '#191b1e', color: 'var(--text)', border: '1px solid #303338', borderRadius: 6 }} /></label>}
         <button disabled={pending || offline || account.enabled || (!started && !validAmount)} onClick={() => command('start')}>{started ? '继续模拟' : '启动模拟'}</button>
         <button disabled={pending || offline || !account.enabled} onClick={() => command('stop')}>停止新开仓</button>
-        <button disabled={pending || offline || !p} onClick={() => command('flat')}>模拟平仓并停止</button>
-        {started && !confirmReset && <button disabled={pending || offline || account.enabled || Boolean(p)} onClick={() => setConfirmReset(true)}>重置账户</button>}
+        <button disabled={pending || offline || !account.anyPosition} onClick={() => command('flat')}>模拟平仓并停止</button>
+        {account.enabled && !account.comparison && <button disabled={pending || offline} onClick={() => command('compare')}>启动并行对照</button>}
+        {account.enabled && account.comparison && !account.comparison.confirmed && <button disabled={pending || offline}
+          onClick={() => command('confirm_compare')}>启动 50% 确认柱对照</button>}
+        {started && !confirmReset && <button disabled={pending || offline || account.enabled || account.anyPosition} onClick={() => setConfirmReset(true)}>重置账户</button>}
         {confirmReset && <>
-          <button disabled={pending || offline || !validAmount || account.enabled || Boolean(p)} onClick={() => command('reset')}>确认清空记录并重置为 {symbol}</button>
+          <button disabled={pending || offline || !validAmount || account.enabled || account.anyPosition} onClick={() => command('reset')}>确认清空记录并重置为 {symbol}</button>
           <button disabled={pending} onClick={() => setConfirmReset(false)}>取消</button>
         </>}
       </div>
@@ -107,6 +131,7 @@ export default function WavePaperAccount({ symbol }) {
       {started && <small style={{ marginTop: 10 }}>{p
         ? `持仓 ${p.side > 0 ? '多' : '空'} · ${stamp(p.entryTime)} UTC · 入场 ${price(p.entry)} · 止损 ${price(p.stop)} · 等幅目标 ${price(p.target)}`
         : '当前空仓'}{account.lastClosed != null && ` · 已检查至 ${stamp(account.lastClosed + 900000)} UTC 收盘`}</small>}
+      {account.comparison && <Comparison comparison={account.comparison} />}
       {account.trades.length > 0 && <details style={{ marginTop: 12 }} open>
         <summary>模拟成交记录 · 最近 {account.trades.length} 笔</summary>
         <div className="ks-scroll"><table>
