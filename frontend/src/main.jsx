@@ -12,6 +12,7 @@ import Arbitrage from './pages/Arbitrage';
 // Keep the small stylesheet in the entry bundle across lazy route changes.
 import './pages/kstructure/structure.css';
 
+const WaveStructurePage = React.lazy(() => import('./pages/kstructure/WaveStructurePage'));
 const KStructurePage = React.lazy(async () => {
   const key = 'k-structure:reload';
   let page;
@@ -46,6 +47,11 @@ ReactDOM.createRoot(document.getElementById('root')).render(
           <Route path="pattern" element={<PatternPage />} />
           <Route path="arbitrage" element={<Arbitrage />} />
           <Route path="market-research" element={<MarketResearch />} />
+          <Route path="wave-structure" element={
+            <React.Suspense fallback={<div>加载浪形结构…</div>}>
+              <WaveStructurePage />
+            </React.Suspense>
+          } />
           <Route path="k-structure" element={
             <React.Suspense fallback={<div>加载历史回测…</div>}>
               <KStructurePage />

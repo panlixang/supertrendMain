@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from eth_api import router as eth_paper_router
+from eth_wave_chart import router as eth_wave_chart_router
 from etf_feed import router as etf_router
 from eth_service import worker as eth_paper_worker
 from v6_paper import router as v6_router
@@ -141,6 +142,7 @@ app.include_router(pattern_router)
 app.include_router(ai_learn_router)
 app.include_router(research_router)
 app.include_router(eth_paper_router)
+app.include_router(eth_wave_chart_router)
 app.include_router(etf_router)
 app.include_router(v6_router)
 app.include_router(v14_router)
@@ -167,6 +169,7 @@ if (frontend_dist / "index.html").is_file() and (frontend_dist / "assets").is_di
     @app.get("/ai-learn", include_in_schema=False)
     @app.get("/combo", include_in_schema=False)
     @app.get("/k-structure", include_in_schema=False)
+    @app.get("/wave-structure", include_in_schema=False)
     @app.get("/arbitrage", include_in_schema=False)
     async def frontend_index():
         return FileResponse(frontend_dist / "index.html", headers={"Cache-Control": "no-cache"})
