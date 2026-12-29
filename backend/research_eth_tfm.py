@@ -13,8 +13,8 @@ DATA = Path(__file__).resolve().parent / 'backtest/data/ETH_2025_2026_15m.json'
 PLANS = ('E', 'E+TFM weights', 'E+simple proxy', 'E+15m', 'C', 'C+half', '62%+half', '78.6%')
 
 
-def load():
-    rows = [(r['ts'], r['o'], r['h'], r['l'], r['c']) for r in json.loads(DATA.read_bytes())]
+def load(path=DATA):
+    rows = [(r['ts'], r['o'], r['h'], r['l'], r['c']) for r in json.loads(path.read_bytes())]
     if any(y[0] - x[0] != STEP for x, y in zip(rows, rows[1:])):
         raise ValueError('Expected contiguous 15m history')
     return rows
@@ -194,9 +194,9 @@ def replay(rows, orders, start, end, friction, side_filter=0, reduce_streak=Fals
                 pf=round(wins / loss, 2) if loss else None)
 
 
-def aligned_history():
+def aligned_history(path=DATA):
     """Keep only complete UTC hours shared by all three signal frames."""
-    rows = load()
+    rows = load(path)
     offset = (-rows[0][0] // STEP) % 4
     return rows[offset:offset + (len(rows) - offset) // 4 * 4]
 
