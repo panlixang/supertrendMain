@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createChart, LineStyle } from 'lightweight-charts';
+import WavePaperAccount from './WavePaperAccount';
 
 const palette = { impulse: '#56a8ff', correction: '#ffbd69', buy: '#24d6ac', sell: '#ff7380' };
 const labels = ['起点', '主浪终点', 'A', 'B', 'C', 'D', 'E'];
@@ -157,6 +158,7 @@ export default function WaveStructurePage() {
           onClick={() => chooseSymbol(code)}>{code}</button>)}
       </form>
     </section>
+    <WavePaperAccount symbol={symbol} />
     {status.busy && <small role="status">加载 {symbol} 浪形与成交…</small>}
     {status.error && <section role="alert">{status.error} <button onClick={() => chooseSymbol(symbol)}>重新加载</button></section>}
     {visible && <>

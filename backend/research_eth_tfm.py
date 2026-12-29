@@ -8,6 +8,8 @@ from wave_strategy import category, main_form, timing, turns
 
 
 STEP = 900_000
+FEE = .0005
+PAPER_SLIPPAGE = .0002
 SPLIT = int(datetime(2026, 5, 4, tzinfo=timezone.utc).timestamp() * 1000)
 DATA = Path(__file__).resolve().parent / 'backtest/data/ETH_2025_2026_15m.json'
 PLANS = ('E', 'E+TFM weights', 'E+simple proxy', 'E+15m', 'C', 'C+half', '62%+half', '78.6%')
@@ -124,9 +126,42 @@ def signals(rows, size, structures=None):
     return out
 
 
+def paper_entry(order, opening, cash, slippage, streak):
+    side, stop, target, weight = order
+    entry = opening * (1 + side * slippage)
+    distance = side * (entry - stop)
+    if (cash <= 0 or side * (opening - stop) <= 0 or side * (target - opening) <= 0
+            or distance <= 0 or side * (target - entry) <= 0):
+        return None
+    if streak >= 4:
+        weight *= .25
+    qty = weight * min(cash * .01 / distance, cash / (entry * (1 + FEE)))
+    return side, stop, target, entry, qty, weight, distance
+
+
+def paper_exit(row, side, stop, target):
+    _, opening, high, low, _ = row
+    adverse, favorable = (low, high) if side > 0 else (high, low)
+    if side * (opening - stop) <= 0:
+        return opening, '跳空止损'
+    if side * (opening - target) >= 0:
+        return target, '等幅止盈'
+    if side * (adverse - stop) <= 0:
+        return stop, '结构止损'
+    if side * (favorable - target) >= 0:
+        return target, '等幅止盈'
+    return None, None
+
+
+def paper_pnl(side, entry, qty, reference, slippage):
+    mark = reference * (1 - side * slippage)
+    fee = qty * FEE * (entry + mark)
+    return mark, qty * side * (mark - entry) - fee, fee
+
+
 def replay(rows, orders, start, end, friction, side_filter=0, reduce_streak=False, fills=None,
            *, max_bars=None, breakeven_r=None):
-    fee = .0005
+    fee = FEE
     slippage = friction - fee
     cash = peak = 1.
     drawdown = 0.
@@ -134,43 +169,22 @@ def replay(rows, orders, start, end, friction, side_filter=0, reduce_streak=Fals
     trades = []
     streak = 0
     for i in range(start, end):
-        _, opening, high, low, close = rows[i]
-        if position is None and i in orders:
-            side, stop, target, weight = orders[i]
-            entry = opening * (1 + side * slippage)
-            if ((not side_filter or side == side_filter) and side * (opening - stop) > 0
-                    and side * (target - opening) > 0):
-                distance = side * (entry - stop)
-                if distance > 0 and side * (target - entry) > 0:
-                    if reduce_streak and streak >= 4:
-                        weight *= .25
-                    qty = weight * min(cash * .01 / distance, cash / (entry * (1 + fee)))
-                    position = side, stop, target, entry, qty, i, weight, distance
+        _, opening, _, _, close = rows[i]
+        if position is None and i in orders and (not side_filter or orders[i][0] == side_filter):
+            candidate = paper_entry(orders[i], opening, cash, slippage, streak if reduce_streak else 0)
+            if candidate:
+                position = (*candidate, i)
         value = cash
         if position is not None:
-            side, stop, target, entry, qty, entry_index, weight, initial_distance = position
-            adverse, favorable = (low, high) if side > 0 else (high, low)
-            exit_price = None
-            if side * (opening - stop) <= 0:
-                exit_price = opening
-                reason = '跳空止损'
-            elif side * (opening - target) >= 0:
-                exit_price = target
-                reason = '等幅止盈'
-            elif side * (adverse - stop) <= 0:
-                exit_price = stop
-                reason = '结构止损'
-            elif side * (favorable - target) >= 0:
-                exit_price = target
-                reason = '等幅止盈'
-            elif max_bars is not None and i - entry_index + 1 >= max_bars:
+            side, stop, target, entry, qty, weight, initial_distance, entry_index = position
+            exit_price, reason = paper_exit(rows[i], side, stop, target)
+            if exit_price is None and max_bars is not None and i - entry_index + 1 >= max_bars:
                 exit_price = close
                 reason = '持仓超时'
-            elif i == end - 1:
+            elif exit_price is None and i == end - 1:
                 exit_price = close
                 reason = '样本结束'
-            mark = (close if exit_price is None else exit_price) * (1 - side * slippage)
-            pnl = qty * (side * (mark - entry) - fee * (entry + mark))
+            mark, pnl, _ = paper_pnl(side, entry, qty, close if exit_price is None else exit_price, slippage)
             value += pnl
             if exit_price is not None:
                 trades.append((side, pnl))
@@ -184,7 +198,7 @@ def replay(rows, orders, start, end, friction, side_filter=0, reduce_streak=Fals
             elif breakeven_r is not None and side * (close - entry) >= breakeven_r * initial_distance:
                 flat = entry * (1 + side * fee) / ((1 - side * fee) * (1 - side * slippage))
                 if side * (flat - stop) > 0:
-                    position = side, flat, target, entry, qty, entry_index, weight, initial_distance
+                    position = side, flat, target, entry, qty, weight, initial_distance, entry_index
         peak = max(peak, value)
         drawdown = max(drawdown, 1 - value / peak)
     wins = sum(pnl for _, pnl in trades if pnl > 0)

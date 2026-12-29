@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 
 from eth_api import router as eth_paper_router
 from eth_wave_chart import router as eth_wave_chart_router
+import wave_replay_paper
 from etf_feed import router as etf_router
 from eth_service import worker as eth_paper_worker
 from v6_paper import router as v6_router
@@ -102,6 +103,7 @@ async def lifespan(app: FastAPI):
     ptask = asyncio.create_task(pattern_trade.trader.run())
     paper_task = asyncio.create_task(eth_paper_worker())
     structure_task = asyncio.create_task(structure_worker())
+    wave_replay_task = asyncio.create_task(wave_replay_paper.worker())
     exchange_task = asyncio.create_task(structure_exchange.worker())
     arb_task = asyncio.create_task(arbitrage.worker())
     radar_task = asyncio.create_task(arb_radar.worker())
@@ -114,6 +116,7 @@ async def lifespan(app: FastAPI):
     finally:
         paper_task.cancel()
         structure_task.cancel()
+        wave_replay_task.cancel()
         exchange_task.cancel()
         arb_task.cancel()
         radar_task.cancel()
@@ -121,7 +124,7 @@ async def lifespan(app: FastAPI):
         storage_task.cancel()
         spread_task.cancel()
         pair_task.cancel()
-        await asyncio.gather(paper_task, structure_task, exchange_task, arb_task, radar_task, combo_task, storage_task, spread_task, pair_task, return_exceptions=True)
+        await asyncio.gather(paper_task, structure_task, wave_replay_task, exchange_task, arb_task, radar_task, combo_task, storage_task, spread_task, pair_task, return_exceptions=True)
     task.cancel()
     pattern_trade.trader.stop()
     ptask.cancel()
@@ -143,6 +146,7 @@ app.include_router(ai_learn_router)
 app.include_router(research_router)
 app.include_router(eth_paper_router)
 app.include_router(eth_wave_chart_router)
+app.include_router(wave_replay_paper.router)
 app.include_router(etf_router)
 app.include_router(v6_router)
 app.include_router(v14_router)
