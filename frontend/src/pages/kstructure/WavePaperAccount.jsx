@@ -27,8 +27,8 @@ function Comparison({ comparison }) {
   </details>;
 }
 
-async function accountRequest(options) {
-  const response = await fetch(url, options);
+async function accountRequest(symbol, options) {
+  const response = await fetch(`${url}?${new URLSearchParams({ symbol })}`, options);
   const data = await response.json();
   if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : '模拟账户请求失败');
   return data;
@@ -36,7 +36,7 @@ async function accountRequest(options) {
 
 export default function WavePaperAccount({ symbol }) {
   const [account, setAccount] = useState(null);
-  const [amount, setAmount] = useState('10000');
+  const [amount, setAmount] = useState(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
@@ -52,7 +52,7 @@ export default function WavePaperAccount({ symbol }) {
       request.current = controller;
       const timeout = setTimeout(() => controller.abort(), 12000);
       try {
-        const next = await accountRequest({ cache: 'no-store', signal: controller.signal });
+        const next = await accountRequest(symbol, { cache: 'no-store', signal: controller.signal });
         if (active && !mutating.current) {
           setAccount(next);
           setOffline(false);
@@ -67,7 +67,7 @@ export default function WavePaperAccount({ symbol }) {
     refresh();
     const timer = setInterval(refresh, 5000);
     return () => { active = false; clearInterval(timer); request.current?.abort(); request.current = null; };
-  }, []);
+  }, [symbol]);
 
   async function command(action) {
     if (!account || mutating.current) return;
@@ -76,14 +76,14 @@ export default function WavePaperAccount({ symbol }) {
     setPending(true);
     setError('');
     try {
-      const next = await accountRequest({
+      const next = await accountRequest(symbol, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         signal: AbortSignal.timeout(15000),
-        body: JSON.stringify({ action, revision: account.revision,
-          symbol: account.started && action !== 'reset' ? account.symbol : symbol,
-          amount: account.started && action !== 'reset' ? account.initial : Number(amount) }),
+        body: JSON.stringify({ action, revision: account.revision, symbol,
+          amount: account.started && action !== 'reset' ? account.initial : Number(inputAmount) }),
       });
       setAccount(next);
+      setAmount(null);
       setOffline(false);
       setConfirmReset(false);
     } catch (cause) {
@@ -97,10 +97,11 @@ export default function WavePaperAccount({ symbol }) {
   const p = account?.position;
   const started = account?.started != null;
   const status = account?.enabled ? '运行中' : account?.anyPosition ? '停止开仓，继续管理持仓' : started ? '已停止' : '未启动';
-  const validAmount = Number(amount) >= 1 && Number(amount) <= 100_000_000;
+  const inputAmount = amount ?? String(account?.initial ?? 10000);
+  const validAmount = Number(inputAmount) >= 1 && Number(inputAmount) <= 100_000_000;
   return <section>
     <header><div className="ks-title"><h3>独立模拟账户</h3><strong>{status}</strong></div>
-      {account && <span>{started ? account.symbol : symbol} · 15 分钟 E 点{started && ` · ${stamp(account.started)} UTC 启动`}</span>}
+      <span>{symbol} · 15 分钟 E 点{started && ` · ${stamp(account.started)} UTC 启动`}</span>
     </header>
     {offline && <p role="alert">模拟账户暂时无法读取，页面会自动重试。</p>}
     {error && <p role="alert">{error}</p>}
@@ -108,7 +109,7 @@ export default function WavePaperAccount({ symbol }) {
     {account && <>
       <div className="ks-tools" style={{ margin: '12px 0' }}>
         {(!started || confirmReset) && <label>起始资金（USDT） <input aria-label="模拟起始资金" type="number" min="1" max="100000000"
-          value={amount} onChange={event => setAmount(event.target.value)} disabled={pending}
+          value={inputAmount} onChange={event => setAmount(event.target.value)} disabled={pending}
           style={{ width: 125, padding: '7px 9px', background: '#191b1e', color: 'var(--text)', border: '1px solid #303338', borderRadius: 6 }} /></label>}
         <button disabled={pending || offline || account.enabled || (!started && !validAmount)} onClick={() => command('start')}>{started ? '继续模拟' : '启动模拟'}</button>
         <button disabled={pending || offline || !account.enabled} onClick={() => command('stop')}>停止新开仓</button>
@@ -143,7 +144,7 @@ export default function WavePaperAccount({ symbol }) {
           </tr>)}</tbody>
         </table></div>
       </details>}
-      <small style={{ marginTop: 10 }}>启动后从下一根 15 分钟 K 线跟踪新信号。单边手续费 5 bp、滑点 2 bp，未计资金费。切换图表品种不会切换已启动账户的交易对。</small>
+      <small style={{ marginTop: 10 }}>启动后从下一根 15 分钟 K 线跟踪新信号。单边手续费 5 bp、滑点 2 bp，未计资金费。切换品种后，已启动的账户继续在后台运行。</small>
     </>}
   </section>;
 }

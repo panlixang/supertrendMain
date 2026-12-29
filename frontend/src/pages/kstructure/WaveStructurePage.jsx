@@ -158,7 +158,7 @@ export default function WaveStructurePage() {
           onClick={() => chooseSymbol(code)}>{code}</button>)}
       </form>
     </section>
-    <WavePaperAccount symbol={symbol} />
+    <WavePaperAccount key={symbol} symbol={symbol} />
     {status.busy && <small role="status">加载 {symbol} 浪形与成交…</small>}
     {status.error && <section role="alert">{status.error} <button onClick={() => chooseSymbol(symbol)}>重新加载</button></section>}
     {visible && <>

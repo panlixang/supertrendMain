@@ -52,17 +52,44 @@ def add_books(a, now, *names):
         comparison[name] = book
 
 
-def transaction(change=None):
+def normalize_symbol(symbol):
+    code = symbol.strip().upper()
+    if not re.fullmatch(r'[A-Z0-9]{1,20}USDT', code):
+        raise HTTPException(400, '请输入有效的 USDT 永续交易对')
+    return code
+
+
+def prepare_accounts(conn):
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='symbol_accounts'").fetchone():
+        return
+    conn.execute('BEGIN IMMEDIATE')
+    conn.execute('CREATE TABLE IF NOT EXISTS symbol_accounts(symbol TEXT PRIMARY KEY, data TEXT NOT NULL)')
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='account'").fetchone():
+        legacy = conn.execute('SELECT data FROM account WHERE id=1').fetchone()
+        if legacy:
+            symbol = normalize_symbol(json.loads(legacy[0])['symbol'])
+            conn.execute('INSERT OR IGNORE INTO symbol_accounts VALUES(?,?)', (symbol, legacy[0]))
+    conn.commit()
+
+
+def transaction(symbol, change=None):
     with closing(sqlite3.connect(DB, timeout=10)) as conn, conn:
-        conn.execute('CREATE TABLE IF NOT EXISTS account(id INTEGER PRIMARY KEY, data TEXT NOT NULL)')
+        prepare_accounts(conn)
         if change:
             conn.execute('BEGIN IMMEDIATE')
-        row = conn.execute('SELECT data FROM account WHERE id=1').fetchone()
-        account = json.loads(row[0]) if row else initial()
+        row = conn.execute('SELECT data FROM symbol_accounts WHERE symbol=?', (symbol,)).fetchone()
+        account = json.loads(row[0]) if row else initial(symbol)
         if change and change(account) is not False:
-            conn.execute('INSERT OR REPLACE INTO account VALUES(1,?)',
-                         (json.dumps(account, ensure_ascii=False, allow_nan=False),))
+            conn.execute('INSERT OR REPLACE INTO symbol_accounts VALUES(?,?)',
+                         (symbol, json.dumps(account, ensure_ascii=False, allow_nan=False)))
         return account
+
+
+def active_accounts():
+    with closing(sqlite3.connect(DB, timeout=10)) as conn:
+        prepare_accounts(conn)
+        accounts = [json.loads(row[0]) for row in conn.execute('SELECT data FROM symbol_accounts')]
+    return [a for a in accounts if a['enabled'] or any(b['position'] for b in books(a))]
 
 
 def market(symbol):
@@ -171,22 +198,20 @@ def view(a):
 
 
 @router.get('')
-def status(response: Response):
+def status(response: Response, symbol: str = 'ETHUSDT'):
     response.headers['Cache-Control'] = 'no-store'
-    return view(transaction())
+    return view(transaction(normalize_symbol(symbol)))
 
 
 @router.post('')
 def control(body: Command, request: Request):
     if request.headers.get('sec-fetch-site') == 'cross-site':
         raise HTTPException(403, '请使用同源页面')
-    before = transaction()
-    # Validate the requested contract before creating the forward run.
-    symbol = (before['symbol'] if before['started'] is not None else body.symbol).strip().upper()
+    symbol = normalize_symbol(body.symbol)
+    before = transaction(symbol)
     try:
-        if body.action in ('start', 'reset') and (not re.fullmatch(r'[A-Z0-9]{1,20}USDT', body.symbol)
-                                                  or not math.isfinite(body.amount)):
-            raise ValueError('请输入有效交易对和起始资金')
+        if body.action in ('start', 'reset') and not math.isfinite(body.amount):
+            raise ValueError('请输入有效起始资金')
         if body.revision != before['revision']:
             raise ValueError('账户已更新，请刷新后重试')
         if body.action in ('start', 'compare', 'confirm_compare'):
@@ -206,7 +231,7 @@ def control(body: Command, request: Request):
                 if a['enabled'] or any(b['position'] for b in books(a)):
                     raise ValueError('请先停止模拟并平仓')
                 a.clear()
-                a.update(initial(body.symbol, body.amount, body.revision + 1))
+                a.update(initial(symbol, body.amount, body.revision + 1))
                 return
             if body.action == 'compare':
                 if not a['enabled'] or a.get('comparison'):
@@ -234,17 +259,14 @@ def control(body: Command, request: Request):
                         mark(book, price)
             a['revision'] += 1
 
-        return view(transaction(change))
+        return view(transaction(symbol, change))
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     except (OSError, KeyError, TypeError, IndexError) as exc:
         raise HTTPException(502, '币安行情暂不可用，请核对交易对后重试') from exc
 
 
-def poll():
-    before = transaction()
-    if not (before['enabled'] or any(b['position'] for b in books(before))):
-        return
+def poll(before):
     error = ''
     try:
         rows = market(before['symbol'])
@@ -262,13 +284,23 @@ def poll():
             for book in books(a):
                 book['error'] = error
 
-    transaction(change)
+    transaction(before['symbol'], change)
 
 
 async def worker():
+    slots = asyncio.Semaphore(4)
+
+    async def update(account):
+        async with slots:
+            try:
+                await asyncio.to_thread(poll, account)
+            except sqlite3.Error:
+                pass
+
     while True:
         try:
-            await asyncio.to_thread(poll)
+            accounts = await asyncio.to_thread(active_accounts)
+            await asyncio.gather(*(update(account) for account in accounts))
         except sqlite3.Error:
             # A later poll retries a transient database failure.
             pass
