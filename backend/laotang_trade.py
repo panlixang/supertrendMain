@@ -67,7 +67,53 @@ def rush(coin, d):
     return any(d*(float(r[3 if d==1 else 2])/float(r[1])-1) <= -.03 for r in rows)
 
 
+def trend_snapshot(coin, at):
+    def closed(interval, step, count):
+        end = at // step * step
+        rows = public(f'klines?symbol={coin}USDT&interval={interval}&limit={count}&endTime={end-1}')
+        check(len(rows)==count and all(int(r[0])==end-(count-i)*step for i,r in enumerate(rows)),
+              '趋势验证行情不足或断线')
+        return rows
+
+    bars = closed('4h', 4*H, 250)
+    short = closed('15m', H//4, 4)
+    closes = [float(number(r[4])) for r in bars]
+    check(min(closes)>0, '收盘价无效')
+    ma30 = sum(closes[-30:])/30
+    ma250 = sum(closes)/250
+    ranges = [max(float(r[2]),prev)-min(float(r[3]),prev)
+              for prev,r in zip(closes,bars[1:])]
+    vol = [sum(ranges[i-14:i])/14/closes[i] for i in range(81,250)]
+    # 当前值之前需要168个样本，含最新值一共169个。
+    rank = sum(v < vol[-1] for v in vol[:-1])/168
+    direction = 1 if ma30>ma250 else -1 if ma30<ma250 else 0
+    candles = [float(number(r[4]))-float(number(r[1])) for r in short]
+    return dict(at=at//(H//4)*(H//4), ma30=ma30, ma250=ma250, rank=rank,
+                direction=direction, down=all(v<0 for v in candles), up=all(v>0 for v in candles))
+
+
+def blocked(snapshot, d):
+    if snapshot['direction']!=d:
+        return '4小时均线方向不符'
+    if snapshot['rank']>=.5:
+        return '波动分位达到50%或以上'
+    if snapshot['down' if d==1 else 'up']:
+        return '连续四阴' if d==1 else '连续四阳'
+    return ''
+
+
 def settings(body):
+    mode = body.get('strategy','split')
+    check(mode in ('split','trail4'), '未知策略')
+    if mode=='trail4':
+        cap = body.get('cap')
+        check(type(cap) in (int,float) and 1<=cap<=1000000, '请设置有效金额')
+        result = dict(strategy=mode,cap=cap)
+        for k, default in [('sl',3.5),('tp',1.5),('giveback',30)]:
+            value = body.get(k,default)
+            check(type(value) in (float,int) and .01<=value<=99, '验证方案比例须在0.01至99之间')
+            result[k] = value
+        return result
     out = {}
     for k, low, high in [('cap', 1, 1000000), ('sl', .01, 99), ('tp', .01, 99), ('share', 1, 99)]:
         v = body.get(k)
@@ -84,10 +130,17 @@ def split(size, share, step, minimum):
 
 def exit_reason(p, px):
     d = p['d']
+    if p.get('strategy')=='trail4':
+        gain = d*(px/p['entry']-1)
+        p['peak'] = max(p.get('peak',0), gain)
+        if p['peak'] >= p['trigger']-1e-12:
+            p['trail'] = p['entry']*(1+d*p['peak']*(1-p['giveback']))
     if d*(px-p['sl']) <= 0:
         return '止损'
     if d*(px-p['target']) >= 0:
         return '对侧全平'
+    if p.get('trail') is not None and d*(px-p['trail']) <= 0:
+        return '回撤全平'
     if p['part'] and not p['taken'] and d*(px-p['tp']) >= 0:
         return 'TP1'
 
@@ -166,7 +219,7 @@ class Engine:
             p.update(size=format(number(p['size'])-number(intent['size']), 'f'), taken=True)
         else:
             x['position'] = None
-        x['orders'] = [dict(fill, reason=reason, paper=self.key.paper, exchange=self.key.exchange)] + x['orders'][:99]
+        x['orders'] = [dict(fill, strategy=intent.get('strategy','split'), reason=reason, paper=self.key.paper, exchange=self.key.exchange)] + x['orders'][:99]
         x['pending'] = None
         self.save(coin)
 
@@ -177,6 +230,7 @@ class Engine:
         if plan is None:
             p = x['position']
             plan = {k:p[k] for k in ('d','size','unit')}
+            plan['strategy'] = p.get('strategy','split')
             if reason=='TP1':
                 plan['size'] = p['part']
         else:
@@ -188,17 +242,27 @@ class Engine:
         self.save(coin)
         self.settle(coin, venue)
 
+    def refresh_filter(self,coin,x):
+        at = now_ms()
+        if (x.get('filter') or {}).get('at')!=at//(H//4)*(H//4):
+            x['filter'] = trend_snapshot(coin,at)
+
     def tick(self, coin, venue):
         x = self.rows[coin]
         p = x['position']
         if not p and (not x.get('levels') or x['levels']['at']!=slot(now_ms())):
             x.update(levels=levels(coin, slot(now_ms())), used=[], last=None)
             self.save(coin)
+        if not p and x['enabled'] and x['config'].get('strategy')=='trail4':
+            self.refresh_filter(coin,x)
         px = venue.quote()
         prev = x.get('last')
         x.update(last=px, updated=now_ms())
         if p:
+            old_peak = p.get('peak')
             reason = exit_reason(p, px)
+            if old_peak!=p.get('peak'):
+                self.save(coin)
             if reason:
                 self.order(coin, venue, reason)
             elif now_ms()-x.get('checked',0)>30000:
@@ -214,14 +278,26 @@ class Engine:
                 continue
             x['used'].append(idx)
             self.save(coin)
-            if abs(px/line-1)>.005 or (idx in (0,2) and rush(coin,d)):
+            skip = '报价偏离超过0.5%' if abs(px/line-1)>.005 else ''
+            if not skip and cfg.get('strategy')=='trail4':
+                skip = blocked(x['filter'],d)
+            if not skip and idx in (0,2) and rush(coin,d):
+                skip = '分钟急涨跌'
+            if skip:
+                x['skips'] = [dict(at=now_ms(),level=NAMES[idx],price=px,reason=skip)] + x.get('skips',[])[:49]
+                self.save(coin)
                 continue
             target = lv['lines'][2 if d==1 else 0]
             check(venue.account()['available']>=cfg['cap'], '可用 USDT 不足')
             plan = venue.plan(dict(entry=line, d=d, stop=px*(1-d*cfg['sl']/100),
                                    qty=cfg['cap']/px, target=target), cfg['cap'])
-            _,step,minimum,_ = venue.spec()
-            plan['part'] = split(plan['size'],cfg['share'],step,minimum)
+            if cfg.get('strategy')=='trail4':
+                check(x['filter']['at']==now_ms()//(H//4)*(H//4),'过滤版本变化，请重新核对')
+                plan.update(strategy='trail4', part=None, trigger=cfg['tp']/100,
+                            giveback=cfg['giveback']/100, peak=0., snapshot=x['filter'])
+            else:
+                _,step,minimum,_ = venue.spec()
+                plan['part'] = split(plan['size'],cfg['share'],step,minimum)
             plan.update(at=lv['at'], target=target, level=NAMES[idx], lines=lv['lines'])
             self.order(coin,venue,'开仓',plan)
             return
@@ -268,6 +344,8 @@ class Engine:
                 x = self.rows.setdefault(coin,fresh())
                 if x.get('levels',{}).get('at')!=lv['at']:
                     x['used'] = []
+                if x['config'].get('strategy')=='trail4':
+                    self.refresh_filter(coin,x)
                 x.update(levels=lv)
                 self.save(coin)
                 return
@@ -280,7 +358,12 @@ class Engine:
                 return
             if action=='save':
                 check(coin not in self.running and not x['position'] and not x['pending'],'请先停止，持仓参数锁定')
-                x['config'] = settings(b)
+                config = settings(b)
+                if config.get('strategy')=='trail4':
+                    self.refresh_filter(coin,x)
+                if not x['config'].get('strategy'):
+                    x['splitConfig'] = x['config'].copy()
+                x['config'] = config
                 self.save(coin)
                 return
             check(self.key and b.get('session')==self.session, '请先连接账户或刷新页面')

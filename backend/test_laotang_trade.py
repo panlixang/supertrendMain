@@ -32,6 +32,75 @@ class Strategy(unittest.TestCase):
         self.v.quote.return_value = px
         self.bot.tick('ETH',self.v)
 
+    def test_filter_and_snapshot(self):
+        def bars(url):
+            n = 250 if '4h' in url else 4
+            step = (4*lt.H if n==250 else lt.H//4)
+            return [[(300*4*lt.H-i*step),101,103,99,100] for i in range(n,0,-1)]
+        with patch.object(lt,'public',bars):
+            x=lt.trend_snapshot('ETH',300*4*lt.H)
+        self.assertTrue(x['down'])
+        self.assertEqual(x['rank'],0)
+        x.update(direction=1)
+        self.assertEqual(lt.blocked(x,1),'连续四阴')
+        self.assertTrue(lt.blocked(x,-1))
+        x.update(down=False,rank=.5)
+        self.assertTrue(lt.blocked(x,1))
+        x.update(rank=.49)
+        self.assertFalse(lt.blocked(x,1))
+        x.update(direction=-1,up=True)
+        self.assertEqual(lt.blocked(x,-1),'连续四阳')
+
+    def test_trail_and_restart(self):
+        self.x['config']=lt.settings(dict(strategy='trail4',cap=100))
+        self.x['filter']=dict(at=8*lt.H,direction=1,rank=.3,down=False,up=False)
+        self.price(100)
+        self.v.spec.assert_not_called()
+        self.v.position.return_value=1
+        self.price(101.49)
+        self.assertNotIn('trail',self.x['position'])
+        self.price(101.5)
+        self.assertAlmostEqual(self.x['position']['trail'],101.05)
+        self.price(105)
+        self.price(104)
+        p=lt.Engine().rows['ETH']['position']
+        self.assertAlmostEqual(p['trail'],103.5)
+        self.assertEqual(p['sl'],96.5)
+        self.price(103.4)
+        self.assertEqual(self.x['orders'][0]['reason'],'回撤全平')
+        self.assertEqual(self.v.send.call_count,2)
+
+    def test_save_preset(self):
+        self.bot.running.clear()
+        self.x['config']['share']=80
+        self.x['filter']=dict(at=8*lt.H)
+        args=dict(action='save',coin='ETH',strategy='trail4',cap=100)
+        self.bot.command(args)
+        self.assertEqual(self.x['config']['giveback'],30)
+        self.assertEqual(self.x['splitConfig']['share'],80)
+        self.bot.command(dict(args,giveback=25,tp=2))
+        self.assertEqual(self.x['config']['giveback'],25)
+        with self.assertRaises(lt.Halt):
+            self.bot.command(dict(args,giveback=100))
+
+    def test_short_trail(self):
+        p=dict(d=-1,entry=100,sl=103.5,target=93,trigger=.015,giveback=.3,part=None,strategy='trail4')
+        self.assertIsNone(lt.exit_reason(p,96))
+        self.assertAlmostEqual(p['trail'],97.2)
+        self.assertEqual(lt.exit_reason(p,97.3),'回撤全平')
+        self.assertEqual(lt.exit_reason(p,93),'对侧全平')
+        self.assertEqual(lt.exit_reason(p,104),'止损')
+
+    def test_skip_and_lock(self):
+        self.x['config']=lt.settings(dict(strategy='trail4',cap=100))
+        self.x['filter']=dict(at=8*lt.H,direction=1,rank=.3,down=True,up=False)
+        self.price(100)
+        self.assertEqual(self.x['skips'][0]['reason'],'连续四阴')
+        self.price(102)
+        self.x['filter']['down']=False
+        self.price(100)
+        self.v.send.assert_not_called()
+
     def test_locked_target_and_single(self):
         self.price(100)
         self.v.position.return_value = 1

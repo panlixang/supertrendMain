@@ -10,10 +10,15 @@ function Contract({coin, x, api, send, busy}) {
   const p = x.position;
   const locked = !!(x.running || p || x.pending);
   const cfg = edit || x.config;
+  const trail = cfg.strategy === 'trail4';
+  const inputs = trail ? [fields[0],fields[1],['tp','启动浮盈 %'],['giveback','利润回吐 %']] : fields;
+  const defaults = {strategy:'trail4',cap:cfg.cap,sl:3.5,tp:1.5,giveback:30};
+  const filter = x.filter;
+  const preset = trail ? '四根逆向过滤 · 移动止盈' : '分批止盈';
   const action = (action, extra = {}) => send({action, coin, ...extra});
   function confirmTrade(op, label) {
     const code = (api.paper ? '模拟' : '实盘') + coin;
-    const info = op === 'start' ? fields.map(([key,title]) => title+' '+cfg[key]).join(' · ') : '';
+    const info = op === 'start' ? preset+' · '+inputs.map(([key,title]) => title+' '+cfg[key]).join(' · ') : '';
     if (window.prompt(api.exchange.toUpperCase()+' · '+label+' '+coin+'/USDT\n'+info+'\n请输入 '+code+' 确认') === code)
       action(op, {confirm:code, ...cfg});
   }
@@ -27,16 +32,39 @@ function Contract({coin, x, api, send, busy}) {
         <small>{names[i]}{x.used.includes(i) ? ' · 已触发' : ''}</small><strong>{fmt(n)}</strong></div>)}
     </div>
     <div className="lt-row">
-      {fields.map(([key,title]) => <label key={key}>{title}
+      <label>交易方案
+        <select disabled={busy || locked} value={trail?'trail4':'split'} onChange={e=>{
+          setEdit(e.target.value==='trail4' ? defaults
+            : {sl:3.5,tp:3,share:75,...(x.config.share?x.config:x.splitConfig),cap:cfg.cap});
+        }}>
+          <option value="split">原版 · 分批止盈</option>
+          <option value="trail4">验证 · 四根过滤＋移动止盈</option>
+        </select>
+      </label>
+      {inputs.map(([key,title]) => <label key={key}>{title}
         <input type="number" step="any" min={key==='cap'||key==='share'?1:0.01} max={key==='cap'?1000000:99}
           value={cfg[key]} disabled={busy || locked} onChange={e => setEdit({...cfg,[key]:e.target.value})}/>
       </label>)}
+      {trail && !locked && <button disabled={busy} onClick={()=>setEdit(defaults)}>恢复验证参数</button>}
       {!locked && <button disabled={busy||!edit} onClick={async()=>{
-        if(await action('save',Object.fromEntries(fields.map(([k])=>[k,Number(cfg[k])]))) ) setEdit(null);
+        if(await action('save',{strategy:trail?'trail4':'split',...Object.fromEntries(inputs.map(([k])=>[k,Number(cfg[k])]))}) ) setEdit(null);
       }}>保存参数</button>}
     </div>
+    {trail && <div className="lt-held">
+      <strong>止损 {cfg.sl}%　浮盈 {cfg.tp}% 启动　最高浮盈回吐 {cfg.giveback}% 全平</strong>
+      <br/>4小时 MA30 高于 MA250 只接支撑，低于只接压力。波动分位须低于 50%。连续四根已收盘的15分钟阴线跳过做多，四阳跳过做空。
+      <br/>不分批，先到入场版第一对侧即全平。最高浮盈按后端采样的交易所报价计算。
+      {filter && !p && <p>指标截至 {stamp(filter.at)}　MA30 {fmt(filter.ma30)}　MA250 {fmt(filter.ma250)}
+       　波动分位 {(filter.rank*100).toFixed(1)}%　{filter.rank>=.5?'波动过高':!filter.direction?'均线持平':filter.direction===1?(filter.down?'四阴暂停多单':'允许做多'):(filter.up?'四阳暂停空单':'允许做空')}</p>}
+      {!filter && <p>保存后获取过滤指标，停止状态下可点击刷新点位。</p>}
+    </div>}
+    {!!x.skips?.length && <details><summary>跳过记录 · 最近 {x.skips.length} 次</summary>
+      {x.skips.map((s,i)=><div key={i}>{stamp(s.at)}　{s.level}　{fmt(s.price)}　{s.reason}</div>)}
+    </details>}
     {p && <p className="lt-held">{p.d===1?'多':'空'} · {p.level}　入场 {fmt(p.entry)}　剩余 {fmt(Number(p.size)*Number(p.unit))} {coin}<br/>
-      策略止损 {fmt(p.sl)}　开仓附带止损 {p.stop}　TP1 {p.part ? p.taken?'已减仓':fmt(p.tp) : '对侧优先'}　固定全平 {fmt(p.target)}　锁定版本 {stamp(p.at)}</p>}
+      策略止损 {fmt(p.sl)}　开仓附带止损 {p.stop}　{p.strategy==='trail4'
+        ? <>最高浮盈 {(p.peak*100).toFixed(2)}%　启动价 {fmt(p.tp)}　移动止盈 {p.trail?fmt(p.trail):'未启动'}</>
+        : <>TP1 {p.part ? p.taken?'已减仓':fmt(p.tp) : '对侧优先'}</>}　固定全平 {fmt(p.target)}　锁定版本 {stamp(p.at)}</p>}
     {x.error && <p className="lt-notice" role="alert">{x.error}</p>}
     {x.pending && <p>待核对 · {x.pending.reason} · {x.pending.client}</p>}
     <fieldset className="lt-row" disabled={busy}>
@@ -54,7 +82,7 @@ function Contract({coin, x, api, send, busy}) {
       {api.exchange && p && !x.pending && <button className="lt-danger" onClick={()=>confirmTrade('flat','市价平仓并停止')}>全部平仓</button>}
     </fieldset>
     {!!x.orders.length && <details><summary>最近成交 · {x.orders.length}</summary>
-      {x.orders.map(o=><div key={o.id+o.time}>{stamp(o.time)}　{o.exchange} {o.paper?'模拟':'实盘'}　{o.side} {o.reason}　{fmt(o.qty)} @ {fmt(o.price)}</div>)}
+      {x.orders.map(o=><div key={o.id+o.time}>{stamp(o.time)}　{o.exchange} {o.paper?'模拟':'实盘'}　{o.strategy==='trail4'?'四根过滤':'分批'}　{o.side} {o.reason}　{fmt(o.qty)} @ {fmt(o.price)}</div>)}
     </details>}
   </article>;
 }
@@ -118,7 +146,7 @@ export default function LaoTangTrade() {
       </fieldset>
     </form>
     <small>密钥只保存在服务内存。请使用独立交易账户，勿与其他策略共用品种。重启后须重连、核对并恢复持仓管理。远程管理需 HTTPS 和服务端管理口令。</small>
-    <p className="lt-notice">每约 3 秒轮询交易所，穿越点位后市价下单，可能滑点或漏触发。止损随开仓附带，TP1 和固定对侧全平需要后端在线。对侧先到则直接全平，减仓后保持原止损。</p>
+    <p className="lt-notice">每约 3 秒轮询交易所，穿越点位后市价下单，可能滑点或漏触发。止损随开仓附带，移动止盈、TP1 和固定对侧全平均需要后端在线。对侧先到则直接全平，减仓后保持原止损。</p>
     <form className="lt-row" onSubmit={e=>{e.preventDefault();send({action:'preview',coin:ticker.trim().toUpperCase().replace(/[-/]?USDT$/,'')});}}>
       <label>添加品种<input required value={ticker} placeholder="BTC / ETH / SOL" onChange={e=>setTicker(e.target.value)}/></label>
       <button disabled={busy}>计算支撑压力</button>
