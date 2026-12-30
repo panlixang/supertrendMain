@@ -5,6 +5,8 @@ import warmup from './warmup.json';
 import { factors, models, project } from './models';
 import ZoneChart from './ZoneChart';
 import './laotang.css';
+import './trade.css';
+import LaoTangTrade from './LaoTangTrade';
 
 const history = archive.hours.map(([time, open, high, low, close]) => ({ time, open, high, low, close }));
 const historical = { hours: history, entries: archive.reports };
@@ -158,6 +160,7 @@ export default function LaoTangPage() {
       <small>{estimating ? `${clock(selected.time)} ${selected.label} · 有效至${clock(selected.until)}（北京时间）。点击「最新」跟随更新。`
         : '仅显示归档中提取的报价，从发文时刻画到当天结束或下一篇更新。空白日期缺少匹配报价。'}</small>
     </section>
+    <LaoTangTrade />
     <details>
       <summary>点位计算与挂单方法</summary>
       <p>糖哥参考箱体上下轨、颈线、支压互换、多周期 MA30 / MA250 和控盘线。75,180 在样本中有 14 次作为支撑边界、9 次作为压力边界。精确选线规则尚未公开。</p>

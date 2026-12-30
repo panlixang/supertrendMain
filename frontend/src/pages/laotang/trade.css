@@ -1,0 +1,10 @@
+.lt-trade {padding:16px;line-height:1.65}
+.lt-trade input {color:inherit;background:#101419;border:1px solid #36404b;border-radius:6px;padding:8px;width:155px}
+.lt-trade input[type=number] {width:88px}
+.lt-trade fieldset {margin:12px 0;border:0;padding:0;min-width:0}
+.lt-trade article {border-top:1px solid var(--border);padding-top:16px;margin-top:18px}
+.lt-trade .lt-on {color:#58dcbb}
+.lt-trade .lt-danger {color:#ff8890;border-color:#ae4b53}
+.lt-trade .lt-held {padding:10px;background:#13232a;border-radius:6px}
+.lt-trade .lt-grid {margin:10px 0 16px}
+.lt-trade input:disabled {opacity:.65}

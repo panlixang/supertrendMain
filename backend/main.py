@@ -37,6 +37,7 @@ import strategy_storage
 import spread_paper
 import pair_paper
 import pattern_trade
+import laotang_trade
 from pattern_router import router as pattern_router
 from ai_learn import router as ai_learn_router
 from market_research import router as research_router
@@ -101,6 +102,7 @@ async def lifespan(app: FastAPI):
     task = asyncio.create_task(feed.run())
     # 形态识别页的自动下单：独立 Task、独立凭据（与首页行情/交易互不干扰）
     ptask = asyncio.create_task(pattern_trade.trader.run())
+    lt_task = asyncio.create_task(laotang_trade.worker())
     paper_task = asyncio.create_task(eth_paper_worker())
     structure_task = asyncio.create_task(structure_worker())
     wave_replay_task = asyncio.create_task(wave_replay_paper.worker())
@@ -114,6 +116,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        lt_task.cancel()
         paper_task.cancel()
         structure_task.cancel()
         wave_replay_task.cancel()
@@ -124,7 +127,7 @@ async def lifespan(app: FastAPI):
         storage_task.cancel()
         spread_task.cancel()
         pair_task.cancel()
-        await asyncio.gather(paper_task, structure_task, wave_replay_task, exchange_task, arb_task, radar_task, combo_task, storage_task, spread_task, pair_task, return_exceptions=True)
+        await asyncio.gather(lt_task, paper_task, structure_task, wave_replay_task, exchange_task, arb_task, radar_task, combo_task, storage_task, spread_task, pair_task, return_exceptions=True)
     task.cancel()
     pattern_trade.trader.stop()
     ptask.cancel()
@@ -142,6 +145,7 @@ app.add_middleware(
 
 app.include_router(router)
 app.include_router(pattern_router)
+app.include_router(laotang_trade.router)
 app.include_router(ai_learn_router)
 app.include_router(research_router)
 app.include_router(eth_paper_router)
@@ -169,6 +173,7 @@ if (frontend_dist / "index.html").is_file() and (frontend_dist / "assets").is_di
 
     @app.get("/", include_in_schema=False)
     @app.get("/pattern", include_in_schema=False)
+    @app.get("/lao-tang", include_in_schema=False)
     @app.get("/market-research", include_in_schema=False)
     @app.get("/ai-learn", include_in_schema=False)
     @app.get("/combo", include_in_schema=False)
