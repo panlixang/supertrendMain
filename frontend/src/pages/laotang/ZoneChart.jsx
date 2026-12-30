@@ -112,7 +112,7 @@ export default function ZoneChart({ bars, entries, selected, step, showSecond, o
       const origin = scale.logicalToCoordinate(0);
       const position = (p.point.x - origin) / (scale.logicalToCoordinate(1) - origin);
       const time = bars[0].time + (position + 0.5) * step;
-      const entry = entries.findLast(e => startOfDay(e.time) === startOfDay(time) && e.time <= time && time < (e.until ?? Infinity));
+      const entry = entries.findLast(e => e.time <= time && time < (e.until ?? startOfDay(e.time) + DAY));
       if (entry) onPick(entry.time);
     };
     chart.subscribeClick(pick);
@@ -121,7 +121,7 @@ export default function ZoneChart({ bars, entries, selected, step, showSecond, o
 
   const origin = bars[0].time;
   function focusDay() {
-    const center = (startOfDay(selected.time) - origin) / step;
+    const center = ((selected.until === selected.time + DAY ? selected.time : startOfDay(selected.time)) - origin) / step;
     const size = DAY / step;
     api.current.chart.timeScale().setVisibleLogicalRange({
       from: center - size * 4, to: center + size * 1.35,

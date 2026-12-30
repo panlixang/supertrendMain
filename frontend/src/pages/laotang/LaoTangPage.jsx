@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import archive from './archive.json';
-import { HOUR, clock, dateOf, estimates, fourHours, loadLive, price, schedule, startOfDay } from './levels';
+import { DAY, HOUR, clock, dateOf, estimates, fourHours, loadLive, price, schedule, startOfDay } from './levels';
 import warmup from './warmup.json';
 import { factors, models, project } from './models';
 import ZoneChart from './ZoneChart';
@@ -59,6 +59,12 @@ export default function LaoTangPage() {
   const bars = useMemo(() => step === HOUR ? hours : fourHours(hours), [hours, step]);
   const selected = entries.find(e => e.time === selection) ?? entries.at(-1);
   const index = entries.indexOf(selected);
+  // 日线收盘版从北京时间 08:00 持续至次日 08:00，独立于下方六时段查询。
+  const chartEntries = useMemo(() => estimating
+    ? entries.filter(e => e.time === startOfDay(e.time) + 8 * HOUR)
+      .map(e => ({ ...e, until: e.time + DAY }))
+    : entries, [entries, estimating]);
+  const chartSelected = chartEntries.findLast(e => e.time <= selected.time) ?? selected;
   const dayStart = startOfDay(selected.time);
   const dates = useMemo(() => {
     return [...new Set(entries.map(entry => startOfDay(entry.time)))].reverse();
@@ -89,7 +95,7 @@ export default function LaoTangPage() {
       <header className="lt-tools">
         <div className="lt-row">
           <strong>{isLive ? '币安永续' : '币安现货'} · {estimating ? '每日估算' : '解盘原价'}</strong>
-          <small>北京时间</small>
+          <small>北京时间{estimating && ' · 图中支撑压力每日 08:00 更新，延续至次日 08:00'}</small>
         </div>
         <div className="lt-row">
           {estimating && <label>模型
@@ -102,9 +108,9 @@ export default function LaoTangPage() {
           <label><input type="checkbox" checked={second} onChange={e => setSecond(e.target.checked)} /> 第二档</label>
         </div>
       </header>
-      {estimating && model !== '波幅' && !selected.references &&
+      {estimating && model !== '波幅' && !chartSelected.references &&
         <div className="lt-notice" role="status">所选日缺少 500 根完整的 4 小时 K 线，暂用原波幅。</div>}
-      <ZoneChart bars={bars} entries={entries} selected={selected} step={step}
+      <ZoneChart bars={bars} entries={chartEntries} selected={chartSelected} step={step}
         showSecond={second} onPick={select} />
       <footer>
         <div className="lt-row"><span className="lt-support">━ 支撑</span><span className="lt-pressure">━ 压力</span>
