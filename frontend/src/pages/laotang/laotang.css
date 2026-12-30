@@ -1,0 +1,36 @@
+.lt { flex:1; overflow:auto; color-scheme:dark; font-size:13px; color:var(--text); --dim:#9eaabb }
+.lt-wrap { max-width:1600px; margin:auto; padding:22px; display:grid; gap:14px; grid-template-columns:minmax(0,1fr) }
+.lt header,.lt footer,.lt-row,.lt-tabs,.lt label,.lt-notice { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+.lt header,.lt footer { justify-content:space-between }
+.lt h2 { font-size:22px }
+.lt b { color:var(--dim); font:14px var(--font-mono) }
+.lt section,.lt details { border:1px solid var(--border); background:var(--card); border-radius:12px; min-width:0 }
+.lt section:first-of-type { background:#101419 }
+.lt button,.lt select { color:#c6d0de; background:#1b2026; border:1px solid #30363e; padding:7px 11px; border-radius:6px; font:inherit; cursor:pointer }
+.lt button:disabled { opacity:.35; cursor:default }
+.lt button[aria-pressed=true] { background:#10372f; border-color:#236859; color:#55dfbd }
+.lt button:enabled:hover,.lt select:hover { border-color:var(--bull) }
+.lt-tabs { gap:5px }
+.lt label,.lt summary { cursor:pointer }
+.lt input { accent-color:var(--bull) }
+.lt small,.lt label,.lt-ohlc,.lt footer { font-size:12px; color:var(--dim) }
+.lt-tools { padding:14px 16px 10px }
+.lt-ohlc { display:flex; gap:5px 16px; flex-wrap:wrap; padding:0 16px 8px; font-family:var(--font-mono) }
+.lt-chart { height:clamp(310px,50vh,680px) }
+.lt footer { padding:10px 16px }
+.lt-pressure { color:#ff8291 }
+.lt-support,.lt a { color:#36d8b5 }
+.lt-levels,.lt details { padding:16px }
+.lt-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr)); margin:16px 0; gap:16px }
+.lt-grid div { display:grid; gap:6px; padding-left:12px; border-left:2px solid }
+.lt-grid strong { font:600 15px var(--font-mono); color:var(--text) }
+.lt details { color:var(--dim); line-height:1.8 }
+.lt summary { color:var(--text) }
+.lt p { margin:10px 0 }
+.lt-notice { color:#eeb662 }
+@media(max-width:850px) {
+  .lt-wrap { padding:10px; gap:10px }
+  .lt .lt-row { gap:5px }
+  .lt button,.lt select { padding:6px }
+  .lt-levels,.lt details { padding:10px }
+}
