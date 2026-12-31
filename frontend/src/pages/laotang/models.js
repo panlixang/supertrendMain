@@ -18,6 +18,7 @@ export const models = {
   短线基准: '短线基准（实验）',
   市场状态: '短线按市场状态（实验）',
   日线支撑: '第二支撑 · 日线箱体（实验）',
+  趋势支撑: '第二支撑 · 同趋势沿用（实验）',
   乖离250: 'MA250 背驰修正',
   控盘选档: '控盘线选档',
   线与长乖离: '区间内控盘线 + MA250',
@@ -309,21 +310,26 @@ export function supportPairs(day, levels, zone, first, names = supportAverages) 
   return pairs.sort((a,b) => Math.abs(a.price-center) - Math.abs(b.price-center) || a.gap-b.gap);
 }
 
-function dailySupport(day, reports) {
+function dailySupport(day, reports, byTrend = false) {
   const previous = project(day, '市场状态', reports);
   const first = previous.zones.find(z => z[0] === '短线支撑');
   const [, low, high] = previous.zones.find(z => z[0] === '第二支撑');
   const half = (high - low) / 2;
   const box = day.dailyBox;
-  const report = box && reports.findLast(p => p.time < day.time && p.time >= box.since &&
+  const since = byTrend ? day.time - 7 * 86400 : box?.since;
+  const report = reports.findLast(p => p.time < day.time && p.time >= since &&
     p.zones.some(z => z[0] === '第二支撑'));
   const ref = report?.zones.find(z => z[0] === '第二支撑');
   const center = ref && (ref[1] + ref[2]) / 2;
   let replacement;
-  const intact = ref && box.closes.every((close, i) =>
-    box.since + i * 86400 <= report.time || close >= ref[1]);
+  const state = byTrend && report && day.recentStates?.findLast(s => s.time <= report.time);
+  const intact = ref && (byTrend
+    ? state && state.time === Math.floor(report.time/14400)*14400 && state.regime === day.regime &&
+      day.recentStates.every(s => s.time <= report.time || s.time % 86400 !== 0 || s.close >= ref[1])
+    : box.closes.every((close, i) => box.since + i * 86400 <= report.time || close >= ref[1]));
   if (intact && center + half < first[1]) {
-    replacement = ['第二支撑', center - half, center + half, '箱体未变 · 原文中心', center, report.time];
+    replacement = ['第二支撑', center - half, center + half,
+      byTrend ? '前后状态相同 · 原文中心' : '箱体未变 · 原文中心', center, report.time];
   } else {
     const floor = day.base * (1 - supportLimit);
     if (floor > (low + high) / 2 && floor + half < first[1]) {
@@ -354,6 +360,7 @@ export function project(day, model, reports = []) {
   const { base, volatility: v, zones, references } = day;
   if (model === '波幅' || !references || !v) return day;
   if (model === '日线支撑') return dailySupport(day, reports);
+  if (model === '趋势支撑') return dailySupport(day, reports, true);
   if (model === '市场状态') {
     const baseline = project(day, '短线基准', reports);
     const bands = regimeBands[day.regime];
@@ -428,6 +435,13 @@ export function estimateAt(series, i, time, base) {
   if (i >= 500) {
     const history = series.slice(i - 500, i);
     day.regime = marketState(history.at(-1), history.at(-7));
+    // 每条记录按 4 小时线收盘时间索引，包含七天前所在时段。
+    const recent = history.slice(-49);
+    if (recent.every((b,j)=>b.time === (Math.floor(time/14400)-49+j)*14400)) {
+      day.recentStates = recent.slice(6).map((b,j)=>({
+        time:b.time+14400, close:b.close, regime:marketState(b,recent[j]),
+      }));
+    }
     day.dailyBox = dailyBox(history, time);
     day.levels = structureLevels(history, time);
     const turns = turningPoints(history.slice(-250));

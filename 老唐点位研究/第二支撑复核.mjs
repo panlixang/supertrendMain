@@ -30,6 +30,10 @@ export function reviewSupport({rows,collect,mean,median,date,round,link,csv,erro
     '原误差%','实验误差%','调整','箱体下沿','箱体上沿','连续起始','上一报价','原文相交','引用间隔小时']];
   for (const day of days) {
     const old = project(day,'市场状态',quotes);
+    const trend = project(day,'趋势支撑',quotes);
+    assert.deepEqual(others(trend),others(old));
+    assert.deepEqual(trend.zones,project(day,'趋势支撑',quotes.filter(p=>p.time<day.time)).zones);
+    assert.deepEqual(second(project(day,'趋势支撑',[])),second(project(day,'日线支撑',[])));
     const next = project(day,'日线支撑',quotes);
     assert.deepEqual(others(next),others(old));
     assert.deepEqual(next.zones,project(day,'日线支撑',quotes.filter(p=>p.time<day.time)).zones);
@@ -38,6 +42,12 @@ export function reviewSupport({rows,collect,mean,median,date,round,link,csv,erro
     if (x!==a) assert(y<next.zones.find(z=>z[0]==='短线支撑')[1]);
     if (t) assert(t>=day.dailyBox.since && t<day.time);
   }
+  const trendHits=sample.filter(p=>{
+    const day=days.findLast(d=>d.time<=p.time);
+    const [lo,hi]=bounds(second(p));
+    return overlap({lo,hi},bounds(second(project(day,'趋势支撑',quotes))));
+  });
+  console.log('页面同趋势沿用',trendHits.length,'/',sample.length);
   // 同一箱体内报价后跌破再收回，旧报价必须失效。未收盘日线不参与。
   const fake = Array.from({length:60},(_,i)=>({time:i*4*HOUR,low:1,high:i>=54?200:100,close:80}));
   fake[47].close=40;
@@ -67,7 +77,8 @@ export function reviewSupport({rows,collect,mean,median,date,round,link,csv,erro
       const repeated=prev && overlap(r,bounds(second(prev)));
       if(mode==='最近时段' && prev) pairs.push({period:'2026',gap:(day.time-prev.time)/HOUR,stable,repeated});
       const age=held?(day.time-zone[5])/HOUR:0;
-      const methods={'市场状态':old,'仅箱体':held?next:old,'仅距离限制':cap,'日线支撑':next};
+      const methods={'市场状态':old,'仅箱体':held?next:old,'仅距离限制':cap,'日线支撑':next,
+        '同趋势沿用':bounds(second(project(day,'趋势支撑',quotes)))};
       const end=Math.floor((day.time-four[0].time)/(4*HOUR));
       const history=four.slice(end-500,end);
       assert.deepEqual(dailyBox(history,day.time),box);

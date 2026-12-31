@@ -7,6 +7,7 @@ import { reviewStates } from './状态复核.mjs';
 import { reviewSupport } from './第二支撑复核.mjs';
 import { reviewLevels } from './支撑结构复核.mjs';
 import { reviewPrices } from './价格结构复核.mjs';
+import { reviewChanges } from './支撑换档复核.mjs';
 const read = file => JSON.parse(fs.readFileSync(new URL(file, import.meta.url)));
 const reports = read('报价.json');
 const h = read('小时线.json');
@@ -168,3 +169,4 @@ reviewStates({rows,split,collect,samples,fit,mean,median,date,round,link,csv,err
 reviewSupport({rows,collect,mean,median,date,round,link,csv,error,overlap,later,daily,four:series[1][1]});
 reviewLevels({rows,collect,mean,median,date,round,link,csv,error,overlap,later,four:series[1][1],volume:read('小时成交量.json'),start,available});
 reviewPrices({rows,collect,mean,median,date,round,link,csv,error,overlap,later,bars:series[3][1]});
+reviewChanges({rows,collect,mean,median,date,round,link,csv,error,overlap,later,h,volume:read('小时成交量.json'),start,four:series[1][1]});

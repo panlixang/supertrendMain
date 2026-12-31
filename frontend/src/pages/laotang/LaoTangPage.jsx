@@ -25,7 +25,7 @@ export default function LaoTangPage() {
   const [selection, select] = useState(null);
   const [step, setStep] = useState(HOUR);
   const [second, setSecond] = useState(true);
-  const usesQuotes = ['原价反推', '短线基准', '市场状态', '日线支撑'].includes(model);
+  const usesQuotes = ['原价反推', '短线基准', '市场状态', '日线支撑', '趋势支撑'].includes(model);
   const needsDaily = model === '长周期' || usesQuotes;
 
   useEffect(() => {
@@ -143,7 +143,7 @@ export default function LaoTangPage() {
       {estimating && model === '分档' && <div className="lt-notice">
         实验模型 · 发文前最近时段的第二档重叠 29/76，08:00 版为 22/76。旧版「区间内控盘线 + MA250」分别为 26/76 和 24/76。
       </div>}
-      {estimating && model === '日线支撑' && <div className="lt-notice">
+      {estimating && ['日线支撑','趋势支撑'].includes(model) && <div className="lt-notice">
         短线和压力沿用市场状态模型。勾选「第二档」查看第二支撑，图上色带取 08:00 版。
         解盘归档截至 {dateOf(quotes.at(-1).time)}，实时行情不会自动补充新文章。
       </div>}
@@ -196,7 +196,7 @@ export default function LaoTangPage() {
         {estimating ? <small>基准价 {price(selected.base)}　4小时平均波幅 {price(selected.volatility)}</small>
           : <a href={'https://x.com/Xxoo3k5k/status/' + selected.id} target="_blank" rel="noreferrer">查看解盘原文 ↗</a>}
       </header>
-      {estimating && ['市场状态', '日线支撑'].includes(model) && selected.regime && <div className="lt-row">
+      {estimating && ['市场状态', '日线支撑', '趋势支撑'].includes(model) && selected.regime && <div className="lt-row">
         <strong>4 小时状态 · {selected.regime}</strong>
         <small>{selected.time % DAY === 0 ? '08:00 沿用短线基准' : '与第二档交叉时保留短线基准'}</small>
       </div>}
@@ -225,8 +225,9 @@ export default function LaoTangPage() {
           </small>}
         </div>)}
       </div>
-      {estimating && model === '日线支撑' && second && <small>
-        {selected.dailyBox && <>7 日箱体 {price(selected.dailyBox.low)} – {price(selected.dailyBox.high)}，
+      {estimating && ['日线支撑','趋势支撑'].includes(model) && second && <small>
+        {model === '趋势支撑' && <>近 7 天内最近一条第二支撑，前后 4 小时状态相同且日线未收破才可沿用。</>}
+        {model === '日线支撑' && selected.dailyBox && <>7 日箱体 {price(selected.dailyBox.low)} – {price(selected.dailyBox.high)}，
           自 {dateOf(selected.dailyBox.since)} 08:00 起未变。</>}
         {supportQuote ? <>第二支撑沿用 <a href={'https://x.com/Xxoo3k5k/status/' + supportQuote.id} target="_blank" rel="noreferrer">
           {dateOf(supportQuote.time)} {clock(supportQuote.time)} 解盘</a> 的区间中心。</>
