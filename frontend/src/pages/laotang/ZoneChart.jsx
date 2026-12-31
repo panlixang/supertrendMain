@@ -1,6 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createChart, CrosshairMode } from 'lightweight-charts';
+import { sma } from '../../utils/indicators';
 import { BJ, DAY, clock, dateOf, price, startOfDay } from './levels';
+
+const averages = [
+  { period: 30, color: '#ffc857' },
+  { period: 250, color: '#b59aff' },
+];
 
 class DailyBands {
   constructor() {
@@ -72,10 +78,16 @@ class DailyBands {
   }
 }
 
-export default function ZoneChart({ bars, entries, selected, step, showSecond, onPick }) {
+export default function ZoneChart({ bars, prior, entries, selected, step, showSecond, onPick }) {
   const host = useRef(null);
   const api = useRef(null);
   const [hover, setHover] = useState(null);
+  const values = useMemo(() => {
+    // 只用更早的同周期收盘价预热均线，保持图中 K 线索引不变。
+    const earlier = prior?.filter(b => b.time < bars[0].time).slice(-249) ?? [];
+    const closes = earlier.concat(bars).map(b => b.close);
+    return averages.map(({ period }) => sma(closes, period).slice(earlier.length));
+  }, [bars, prior]);
 
   useEffect(() => {
     const chart = createChart(host.current, {
@@ -93,15 +105,25 @@ export default function ZoneChart({ bars, entries, selected, step, showSecond, o
     });
     const bands = new DailyBands();
     series.attachPrimitive(bands);
-    chart.subscribeCrosshairMove(p => setHover(p.seriesData.get(series) ?? null));
-    api.current = { chart, series, bands };
+    const lines = averages.map(({ color }) => chart.addLineSeries({
+      color, lineWidth: 2, priceLineVisible: false, lastValueVisible: false,
+    }));
+    chart.subscribeCrosshairMove(p => setHover(p.seriesData.has(series) ? p.logical : null));
+    api.current = { chart, series, bands, lines };
     return () => chart.remove();
   }, []);
 
   useEffect(() => {
-    api.current.series.setData(bars.map(b => ({ ...b, time: b.time + BJ })));
+    const candles = bars.map(b => ({ ...b, time: b.time + BJ }));
+    api.current.series.setData(candles);
+    api.current.lines.forEach((line, i) => {
+      line.setData(candles.map(({ time }, j) => {
+        const value = values[i][j];
+        return value == null ? { time } : { time, value };
+      }));
+    });
     setHover(null);
-  }, [bars]);
+  }, [bars, values]);
 
   useEffect(() => {
     const { bands, chart } = api.current;
@@ -129,13 +151,17 @@ export default function ZoneChart({ bars, entries, selected, step, showSecond, o
   }
   useEffect(focusDay, [origin, selected.time, step]);
 
-  const bar = hover || { ...bars.at(-1), time: bars.at(-1).time + BJ };
+  const index = bars[hover] ? hover : bars.length - 1;
+  const bar = bars[index];
   return <>
     <div className="lt-ohlc">
       <button onClick={focusDay}>定位所选日</button>
-      <span>{hover ? '' : '末根 '}{dateOf(bar.time - BJ)} {clock(bar.time - BJ)}</span>
+      <span>{hover == null ? '末根 ' : ''}{dateOf(bar.time)} {clock(bar.time)}</span>
       <span>开 {price(bar.open)}</span><span>高 {price(bar.high)}</span>
       <span>低 {price(bar.low)}</span><span>收 {price(bar.close)}</span>
+      {averages.map(({ period, color }, i) => <span key={period} style={{ color }}>
+        MA{period} {values[i][index] == null ? '—' : price(values[i][index])}
+      </span>)}
     </div>
     <div className="lt-chart" ref={host} />
   </>;

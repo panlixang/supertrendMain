@@ -1,4 +1,4 @@
-import { estimateAt, indicators } from './models';
+import { estimateAt, indicators } from './models.js';
 
 export const HOUR = 3600;
 export const DAY = 24 * HOUR;
@@ -34,7 +34,31 @@ export const schedule = [
 ];
 
 // 小时线的时间戳是开盘时间。仅在新小时出现后使用前一小时的收盘价。
-export function estimates(hours, prior = []) {
+// 日线按 UTC 收盘，周线取周日收盘。仅在下一周期开始后使用该收盘价。
+export function longAverages(hours, daily) {
+  const result = new Map();
+  if (!daily) return result;
+  const { start, closes } = daily;
+  const first = Math.floor(hours[0].time / DAY) * DAY;
+  if (start + closes.length * DAY !== first) return result;
+  const prices = closes.concat(hours.filter(b => b.time % DAY === 23 * HOUR).map(b => b.close));
+  const weeks = [];
+  const mean = (a, n, end = a.length) => a.slice(end - n, end).reduce((x,y) => x+y, 0) / n;
+  for (let i = 0; i < prices.length; i++) {
+    const time = start + (i + 1) * DAY;
+    if ((time / DAY + 3) % 7 === 0) weeks.push(prices[i]);
+    if (time < first || weeks.length < 250) continue;
+    result.set(time, {
+      日线MA250: mean(prices, 250, i + 1),
+      周线MA30: mean(weeks, 30),
+      周线MA250: mean(weeks, 250),
+    });
+  }
+  return result;
+}
+
+export function estimates(hours, prior = [], daily) {
+  const averages = longAverages(hours, daily);
   const origin = Math.ceil(hours[0].time / (4 * HOUR)) * 4 * HOUR;
   const bars = fourHours(hours.filter(bar => bar.time >= origin));
   const previous = prior.filter(bar => bar.time < origin);
@@ -52,6 +76,7 @@ export function estimates(hours, prior = []) {
     if (count < 15) continue;
     const base = j === 0 ? series[count - 1].close : hours[j - 1].close;
     const entry = estimateAt(series, count, time, base);
+    if (entry.levels) Object.assign(entry.levels, averages.get(Math.floor(time / DAY) * DAY));
     const nextHour = schedule[slot + 1]?.hour ?? 24;
     entries.push({ ...entry, label: schedule[slot].label, until: day + nextHour * HOUR });
   }
@@ -64,7 +89,7 @@ async function candles(interval, signal, end) {
   const response = await fetch('/api/structure/candles?' + query, { signal });
   if (!response.ok) throw new Error('行情服务不可用');
   const bars = await response.json();
-  const step = interval === '1h' ? HOUR : 4 * HOUR;
+  const step = interval === '1h' ? HOUR : interval === '1d' ? DAY : 4 * HOUR;
   if (!Array.isArray(bars) || bars.length < 96 || bars.some((bar, index) =>
     !Number.isInteger(bar.time) || bar.time % step !== 0 ||
     (index && bar.time - bars[index - 1].time !== step) ||
@@ -73,7 +98,20 @@ async function candles(interval, signal, end) {
   return bars;
 }
 
-export async function loadLive(signal, cached = []) {
+async function dailyHistory(first, signal, cached) {
+  if (cached && cached.start + cached.closes.length * DAY === first) return cached;
+  let start = first;
+  let closes = [];
+  for (let page = 0; page < 4; page++) {
+    const bars = await candles('1d', signal, start * 1000 - 1);
+    if (bars.at(-1).time !== start - DAY) throw new Error('日线不连续');
+    start = bars[0].time;
+    closes = bars.map(b => b.close).concat(closes);
+  }
+  return { start, closes };
+}
+
+export async function loadLive(signal, cached = [], needsDaily = false, cachedDaily) {
   const hours = await candles('1h', signal);
   const origin = Math.ceil(hours[0].time / (4 * HOUR)) * 4 * HOUR;
   let prior = cached;
@@ -85,5 +123,9 @@ export async function loadLive(signal, cached = []) {
       prior = [];
     }
   }
-  return { hours, prior, entries: estimates(hours, prior) };
+  const daily = needsDaily ? await dailyHistory(Math.floor(hours[0].time / DAY) * DAY,
+    AbortSignal.any([signal, AbortSignal.timeout(10000)]), cachedDaily)
+    .catch(() => undefined) : undefined;
+  signal.throwIfAborted();
+  return { hours, prior, daily, entries: estimates(hours, prior, daily) };
 }

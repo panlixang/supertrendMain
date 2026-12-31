@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import archive from './archive.json';
 import { DAY, HOUR, clock, dateOf, estimates, fourHours, loadLive, price, schedule, startOfDay } from './levels';
 import warmup from './warmup.json';
-import { factors, models, project } from './models';
+import daily from './daily.json';
+import { factors, models, project, quoteHistory } from './models';
 import ZoneChart from './ZoneChart';
 import './laotang.css';
 import './trade.css';
@@ -11,7 +12,8 @@ import LaoTangTrade from './LaoTangTrade';
 const history = archive.hours.map(([time, open, high, low, close]) => ({ time, open, high, low, close }));
 const historical = { hours: history, entries: archive.reports };
 const prior = warmup.map(([time, open, high, low, close]) => ({ time, open, high, low, close }));
-const offline = { hours: history, entries: estimates(history, prior) };
+const offline = { hours: history, entries: estimates(history, prior, daily) };
+const quotes = quoteHistory(archive.reports, offline.entries);
 
 export default function LaoTangPage() {
   const [mode, setMode] = useState('live');
@@ -22,18 +24,22 @@ export default function LaoTangPage() {
   const [selection, select] = useState(null);
   const [step, setStep] = useState(HOUR);
   const [second, setSecond] = useState(true);
+  const usesQuotes = model === '原价反推' || model === '短线基准';
+  const needsDaily = model === '长周期' || usesQuotes;
 
   useEffect(() => {
     if (mode !== 'live') return;
     const controller = new AbortController();
     let timer;
     let cached = [];
+    let cachedDaily;
     async function refresh() {
-      const timeout = AbortSignal.timeout(15000);
+      const timeout = AbortSignal.timeout(needsDaily ? 25000 : 15000);
       try {
-        const snapshot = await loadLive(AbortSignal.any([controller.signal, timeout]), cached);
+        const snapshot = await loadLive(AbortSignal.any([controller.signal, timeout]), cached, needsDaily, cachedDaily);
         if (controller.signal.aborted) return;
         cached = snapshot.prior;
+        cachedDaily = snapshot.daily;
         setLive(snapshot);
         setError('');
       } catch {
@@ -49,15 +55,17 @@ export default function LaoTangPage() {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [mode, retry]);
+  }, [mode, retry, needsDaily]);
 
   const isLive = mode === 'live' && !!live;
   const estimating = mode === 'live';
   const { hours, entries: source } = estimating ? (live ?? offline) : historical;
-  const entries = useMemo(() => estimating ? source.map(day => project(day, model)) : source,
+  const entries = useMemo(() => estimating ? source.map(day => project(day, model, quotes)) : source,
     [source, model, estimating]);
   const bars = useMemo(() => step === HOUR ? hours : fourHours(hours), [hours, step]);
   const selected = entries.find(e => e.time === selection) ?? entries.at(-1);
+  const quoteTime = selected.zones.find(z => z[0] === '第二压力')?.[5];
+  const quote = quoteTime && quotes.find(r => r.time === quoteTime);
   const index = entries.indexOf(selected);
   // 日线收盘版从北京时间 08:00 持续至次日 08:00，独立于下方六时段查询。
   const chartEntries = useMemo(() => estimating
@@ -108,9 +116,22 @@ export default function LaoTangPage() {
           <label><input type="checkbox" checked={second} onChange={e => setSecond(e.target.checked)} /> 第二档</label>
         </div>
       </header>
+      {estimating && model === '分档' && <div className="lt-notice">
+        实验模型 · 发文前最近时段的第二档重叠 29/76，08:00 版为 22/76。旧版「区间内控盘线 + MA250」分别为 26/76 和 24/76。
+      </div>}
+      {estimating && model === '短线基准' && <div className="lt-notice">
+        仅调整北京时间 08:00 的短线支撑。短线压力及其他时段沿用「区间内控盘线 + MA250」，第二档沿用「原价反推」。
+      </div>}
+      {estimating && model === '长周期' && <div className="lt-notice">
+        实验模型 · 第二档重叠 31/76（发文前最近时段），25/76（08:00 版）。只调整第二支撑。
+      </div>}
+      {estimating && model === '原价反推' && <div className="lt-notice">
+        仅修正第二压力 · 存档截至 {dateOf(quotes.at(-1).time)}。超过 48 小时或不符合条件时沿用日周线模型。
+      </div>}
       {estimating && model !== '波幅' && !chartSelected.references &&
         <div className="lt-notice" role="status">所选日缺少 500 根完整的 4 小时 K 线，暂用原波幅。</div>}
-      <ZoneChart bars={bars} entries={chartEntries} selected={chartSelected} step={step}
+      <ZoneChart bars={bars} prior={step === HOUR ? undefined : isLive ? live.prior : prior}
+        entries={chartEntries} selected={chartSelected} step={step}
         showSecond={second} onPick={select} />
       <footer>
         <div className="lt-row"><span className="lt-support">━ 支撑</span><span className="lt-pressure">━ 压力</span>
@@ -144,6 +165,12 @@ export default function LaoTangPage() {
         {estimating ? <small>基准价 {price(selected.base)}　4小时平均波幅 {price(selected.volatility)}</small>
           : <a href={'https://x.com/Xxoo3k5k/status/' + selected.id} target="_blank" rel="noreferrer">查看解盘原文 ↗</a>}
       </header>
+      {estimating && needsDaily && selected.references && <div className="lt-row">
+        {selected.levels?.周线MA250 != null
+          ? ['日线MA250', '周线MA30', '周线MA250'].map(key =>
+            <small key={key}>{key} {price(selected.levels[key])}</small>)
+          : <small>长周期数据暂不可用，当前沿用第二档均线修正。</small>}
+      </div>}
       {estimating && <div className="lt-row" role="group" aria-label="北京时间更新版本" style={{ marginTop: 14 }}>
         {schedule.map(({ hour, label }) => {
           const time = dayStart + hour * HOUR;
@@ -163,19 +190,28 @@ export default function LaoTangPage() {
           </small>}
         </div>)}
       </div>
+      {estimating && usesQuotes && second && <small>
+        {quote ? <>第二压力参考 <a href={'https://x.com/Xxoo3k5k/status/' + quote.id} target="_blank" rel="noreferrer">
+          {dateOf(quote.time)} {clock(quote.time)} 解盘</a>，原区间 {quote.zones.find(z => z[0] === '第二压力').slice(1,3).map(price).join(' – ')}。</>
+          : '当前时段没有符合条件的历史第二压力，未做原价修正。'}
+      </small>}
       <small>{estimating ? `${clock(selected.time)} ${selected.label} · 有效至${clock(selected.until)}（北京时间）。点击「最新」跟随更新。`
         : '仅显示归档中提取的报价，从发文时刻画到当天结束或下一篇更新。空白日期缺少匹配报价。'}</small>
     </section>
     <LaoTangTrade />
     <details>
       <summary>点位计算与挂单方法</summary>
+      <p>短线基准取前 107 个短线支撑上下沿相对发文前基准价的偏移中位数。08:00 支撑约为基准价下方 3.814% 至 2.749%，若与第二档交叉则保留原估算。适用时段由历史复核选出，尚待新文章验证。</p>
+      <p>原价反推取估算前 48 小时内最新一条第二压力，上下沿各加上两次基准价之差的 75%。若下沿不高于短线压力上沿，或中心偏离日周线估算超过 10 倍波幅，则放弃修正。此组合根据已有复核结果选择，尚待新文章验证。</p>
       <p>糖哥参考箱体上下轨、颈线、支压互换、多周期 MA30 / MA250 和控盘线。75,180 在样本中有 14 次作为支撑边界、9 次作为压力边界。精确选线规则尚未公开。</p>
       <p>估算区间 = P + 系数 × V。P 取各更新时间前最后一根完整小时线的收盘价，V 取最近 14 根完整 4 小时线的真实波幅均值。每根真实波幅 = max(最高价, 前收) − min(最低价, 前收)。</p>
       {Object.entries(factors).map(([name, [a, b]]) => <div key={name}>{name}　{a.toFixed(5)} 至 {b.toFixed(5)}</div>)}
       <p>15:00 使用 14:00–15:00 的收盘价和截至 12:00 的四小时数据，16:00 主参考纳入刚收盘的四小时线。各版独立计算。背驰修正使用过去 250 根 4 小时线的归一化乖离（收盘价减均线，再除以 V）。短线取对应方向第 90 分位，第二档取第 95 分位。参考价在同侧且距原中心不超过 2V 时，区间向它移动一半距离。</p>
       <p>控盘线取同侧最近的 75,180、94,150，2026 年 6 月 17 日公布后加入 63,060。按档位中心、百分比或波幅距离选择一档，再按历史偏移重算。区间内控盘线模式要求该线位于原区间。</p>
       <p>箱体取最近 30 或 90 根 4 小时高低点。结构与乖离取 MA30、MA250 乖离、箱体和前摆点四项移动量的中位数。组合模式优先使用符合条件的控盘线。</p>
-      <p>165 篇解盘共 508 个区间，前 335 个用于拟合。后 173 个按现货零点复算，原波幅与 MA250 背驰修正的中位误差分别为 1.820% 和 1.748%，两端误差均在 0.5% 内的分别有 24 和 23 个。模型为研究估算。</p>
+      <p>第二档均线修正沿用「区间内控盘线 + MA250」的短线区间。第二档从日线 MA30、4 小时 MA30 / MA250 及两种乖离参考价中，选距原中心最近、在 2V 内且不与短线重叠的价位。支撑中心移到参考价，压力中心移动一半，宽度不变。没有候选时沿用原波幅。</p>
+      <p>日周线修正版为第二支撑增加日线 MA250、周线 MA30 和周线 MA250，第二压力沿用上面的规则。日线于北京时间 08:00 收盘，周线于周一 08:00 收盘。历史复核使用币安现货，实时估算使用永续合约。</p>
+      <p>165 篇解盘共 508 个区间，前 335 个用于拟合，后 173 个用于历史现货复核。其中第二档 76 个，按发文前最近时段计算，上下沿相对误差均值的中位数由旧版 1.91% 变为实验版 1.98%。区间有交集即计作重叠，不能据此推断交易胜率。</p>
       <p>原文标明 1∶2 时，指同一区间头仓与尾仓的投入金额比例。两笔成交价为 A、B 时，忽略费用的均价为 3 ÷ (1/A + 2/B)。缓跌可提前头仓，急跌可能跳过头仓，具体条件见当日原文。</p>
     </details>
   </div></div>;

@@ -15,9 +15,13 @@ const offsets = {
 
 export const models = {
   波幅: '原波幅',
+  短线基准: '短线基准（实验）',
   乖离250: 'MA250 背驰修正',
   控盘选档: '控盘线选档',
   线与长乖离: '区间内控盘线 + MA250',
+  分档: '第二档均线修正（实验）',
+  长周期: '第二档日周线修正（实验）',
+  原价反推: '原价反推第二压力（实验）',
   波幅距离选档: '控盘线 · 波幅距离',
   百分比选档: '控盘线 · 百分比',
   线在区内: '区间内控盘线',
@@ -111,10 +115,34 @@ function anchors(history, turns, side, second, p) {
   return result;
 }
 
-function control(day, name, side, model, low, high) {
-  const { base, volatility: v, time } = day;
+function controlLines(time) {
   const lines = [75180, 94150];
   if (time > Date.parse('2026-06-17T17:03:10+08:00') / 1000) lines.push(63060);
+  return lines;
+}
+
+function structureLevels(history, time) {
+  const last = history.at(-1);
+  const levels = { '4小时MA30': last.ma30, '4小时MA250': last.ma250 };
+  const closes = history.filter(b => b.time % 86400 === 72000);
+  levels['日线MA30'] = average(closes.slice(-30).map(b => b.close));
+  for (const n of [7, 30, 60]) {
+    const box = history.slice(-6 * n);
+    levels[n + '日上沿'] = extreme(box, 1);
+    levels[n + '日下沿'] = extreme(box, -1);
+  }
+  // 币安周线从 UTC 周一开始，只取上一完整周。
+  const monday = (Math.floor((time / 86400 + 3) / 7) * 7 - 3) * 86400;
+  const week = history.filter(b => b.time >= monday - 604800 && b.time < monday);
+  levels['上周高'] = extreme(week, 1);
+  levels['上周低'] = extreme(week, -1);
+  for (const line of controlLines(time)) levels['控盘线' + line] = line;
+  return levels;
+}
+
+function control(day, name, side, model, low, high) {
+  const { base, volatility: v, time } = day;
+  const lines = controlLines(time);
   const line = lines.filter(x => (x - base) * side > 0)
     .sort((a, b) => Math.abs(a - base) - Math.abs(b - base))[0];
   const margin = ['线在区内', '线与长乖离'].includes(model) ? 0 : v;
@@ -133,9 +161,95 @@ function control(day, name, side, model, low, high) {
   return [name, a, b, '控盘线', line];
 }
 
-export function project(day, model) {
+export const families = {
+  箱体: ['箱体','7日下沿','7日上沿','30日下沿','30日上沿','60日下沿','60日上沿','上周高','上周低'],
+  控盘: ['控盘线75180','控盘线94150','控盘线63060'],
+  均线: ['日线MA30','4小时MA250','4小时MA30','乖离250','乖离30'],
+};
+families.全部 = Object.values(families).flat();
+families.长周期 = ['日线MA250', '周线MA30', '周线MA250'];
+families.扩展 = families.均线.concat(families.长周期);
+
+// 参数由 analyze.mjs 在 2026-07-01 以前的样本上选择。
+export const secondRules = {
+  第二支撑: ['均线', 2, 1],
+  第二压力: ['均线', 2, 0.5],
+};
+export const longRules = { ...secondRules, 第二支撑: ['扩展', 2, 1] };
+
+export function adjustSecond(day, zone, first, [family, limit, weight]) {
+  const [name, low, high] = zone;
+  const side = name.endsWith('压力') ? 1 : -1;
+  const edge = first[side > 0 ? 2 : 1];
+  const center = (low + high) / 2;
+  const refs = { ...day.levels, ...day.references[name] };
+  let nearest;
+  for (const key of families[family]) {
+    const value = refs[key];
+    if (!Number.isFinite(value) || (value - edge) * side <= (high - low) / 2) continue;
+    const distance = Math.abs(value - center);
+    if (distance <= limit * day.volatility && (!nearest || distance < nearest.distance)) {
+      nearest = { key, value, distance };
+    }
+  }
+  if (!nearest || !weight) return zone;
+  const delta = (nearest.value - center) * weight;
+  return [name, low + delta, high + delta, nearest.key, nearest.value];
+}
+
+// 用发文前最近一次估算的基准价对齐历史报价，绝不使用本次估算之后的文章。
+export function quoteHistory(reports, days) {
+  return reports.map(report => ({
+    ...report, base: days.findLast(d => d.time <= report.time)?.base,
+  }));
+}
+
+export const pressureRule = [2, 10, 1, 0.75];
+
+export function pointZone(day, zones, name, reports, [maxDays, maxGap, weight, shift]) {
+  const zone = zones.find(z => z[0] === name);
+  const report = reports.findLast(r => r.time < day.time && r.zones.some(z => z[0] === name));
+  if (!Number.isFinite(report?.base) || day.time - report.time > maxDays * 86400) return zone;
+  const [, prevLow, prevHigh] = report.zones.find(z => z[0] === name);
+  const delta = (day.base - report.base) * shift;
+  const low = prevLow + delta, high = prevHigh + delta;
+  const [, a, b] = zone;
+  const first = zones.find(z => z[0] === '短线' + name.slice(2));
+  if (name.endsWith('压力') ? low <= first[2] : high >= first[1]) return zone;
+  if (Math.abs(low + high - a - b) > 2 * maxGap * day.volatility) return zone;
+  return [name, a + (low - a) * weight, b + (high - b) * weight, '原价中心', (prevLow + prevHigh) / 2, report.time];
+}
+
+// 前 107 条短线支撑相对发文前基准价的上下沿偏移中位数。
+export const supportOffsets = [-0.038135497926259504, -0.02749145244048227];
+
+export function project(day, model, reports = []) {
   const { base, volatility: v, zones, references } = day;
   if (model === '波幅' || !references || !v) return day;
+  if (model === '短线基准') {
+    const previous = project(day, '原价反推', reports);
+    // UTC 零点即北京时间 08:00。其余时段保留原短线规则。
+    if (day.time % 86400 !== 0) return previous;
+    const [low, high] = supportOffsets.map(x => base + x * base);
+    if (low <= previous.zones.find(z => z[0] === '第二支撑')[2]) return previous;
+    return { ...previous, zones: previous.zones.map(z => z[0] === '短线支撑'
+      ? [z[0], low, high, '历史支撑偏移中位数'] : z) };
+  }
+  if (model === '原价反推') {
+    const baseline = project(day, '长周期');
+    const pressure = pointZone(day, baseline.zones, '第二压力', reports, pressureRule);
+    return { ...baseline, zones: baseline.zones.map(z => z[0] === '第二压力' ? pressure : z) };
+  }
+  if (model === '分档' || model === '长周期') {
+    const rules = model === '长周期' ? longRules : secondRules;
+    const previous = project(day, '线与长乖离');
+    return { ...day, zones: zones.map(zone => {
+      const name = zone[0];
+      if (!secondRules[name]) return previous.zones.find(z => z[0] === name);
+      const first = previous.zones.find(z => z[0] === '短线' + name.slice(2));
+      return adjustSecond(day, zone, first, rules[name]);
+    }) };
+  }
   const adjusted = zones.map(zone => {
     const [name, low, high] = zone;
     const side = name.endsWith('压力') ? 1 : -1;
@@ -169,6 +283,7 @@ export function estimateAt(series, i, time, base) {
   const day = { time, base, volatility, zones };
   if (i >= 500) {
     const history = series.slice(i - 500, i);
+    day.levels = structureLevels(history, time);
     const turns = turningPoints(history.slice(-250));
     day.references = {};
     for (const [name] of zones) {
