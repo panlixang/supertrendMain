@@ -16,6 +16,7 @@ const offsets = {
 export const models = {
   波幅: '原波幅',
   短线基准: '短线基准（实验）',
+  市场状态: '短线按市场状态（实验）',
   乖离250: 'MA250 背驰修正',
   控盘选档: '控盘线选档',
   线与长乖离: '区间内控盘线 + MA250',
@@ -223,9 +224,41 @@ export function pointZone(day, zones, name, reports, [maxDays, maxGap, weight, s
 // 前 107 条短线支撑相对发文前基准价的上下沿偏移中位数。
 export const supportOffsets = [-0.038135497926259504, -0.02749145244048227];
 
+// 2024–2025 发文前最近时段，先支撑后压力。由老唐点位研究/复算.mjs 校验。
+export const regimeBands = {
+  上涨: [[-0.2780204325950746, -0.1802915728388597], [0.16637938263291835, 0.27824379223418966]],
+  下跌: [[-0.2889621345932015, -0.1909463492513183], [0.1518327932746609, 0.231247959554912]],
+  震荡: [[-0.26722870209022725, -0.1745093607102952], [0.13097209412484304, 0.2196574413794502]],
+  转换: [[-0.2650997008769941, -0.1634949396125966], [0.1610616500626073, 0.24721855109142873]],
+};
+
+export function marketState(last, prior) {
+  const change = last.ma30 - prior.ma30;
+  if (Math.abs(change) < 0.5 * last.v) return '震荡';
+  if (change > 0 && last.close > last.ma30) return '上涨';
+  if (change < 0 && last.close < last.ma30) return '下跌';
+  return '转换';
+}
+
 export function project(day, model, reports = []) {
   const { base, volatility: v, zones, references } = day;
   if (model === '波幅' || !references || !v) return day;
+  if (model === '市场状态') {
+    const baseline = project(day, '短线基准', reports);
+    const bands = regimeBands[day.regime];
+    if (!bands || day.time % 86400 === 0) return baseline;
+    const scale = Math.sqrt(base * v);
+    const adjusted = baseline.zones.map(zone => {
+      const [name] = zone;
+      if (!name.startsWith('短线')) return zone;
+      const support = name === '短线支撑';
+      const [low, high] = bands[support ? 0 : 1].map(x => base + x * scale);
+      const second = baseline.zones.find(z => z[0] === '第二' + name.slice(2));
+      if (support ? low <= second[2] : high >= second[1]) return zone;
+      return [name, low, high, day.regime + ' · 状态修正'];
+    });
+    return { ...baseline, zones: adjusted };
+  }
   if (model === '短线基准') {
     const previous = project(day, '原价反推', reports);
     // UTC 零点即北京时间 08:00。其余时段保留原短线规则。
@@ -283,6 +316,7 @@ export function estimateAt(series, i, time, base) {
   const day = { time, base, volatility, zones };
   if (i >= 500) {
     const history = series.slice(i - 500, i);
+    day.regime = marketState(history.at(-1), history.at(-7));
     day.levels = structureLevels(history, time);
     const turns = turningPoints(history.slice(-250));
     day.references = {};

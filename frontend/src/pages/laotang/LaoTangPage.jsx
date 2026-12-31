@@ -24,7 +24,7 @@ export default function LaoTangPage() {
   const [selection, select] = useState(null);
   const [step, setStep] = useState(HOUR);
   const [second, setSecond] = useState(true);
-  const usesQuotes = model === '原价反推' || model === '短线基准';
+  const usesQuotes = ['原价反推', '短线基准', '市场状态'].includes(model);
   const needsDaily = model === '长周期' || usesQuotes;
 
   useEffect(() => {
@@ -119,6 +119,9 @@ export default function LaoTangPage() {
       {estimating && model === '分档' && <div className="lt-notice">
         实验模型 · 发文前最近时段的第二档重叠 29/76，08:00 版为 22/76。旧版「区间内控盘线 + MA250」分别为 26/76 和 24/76。
       </div>}
+      {estimating && model === '市场状态' && <div className="lt-notice">
+        K 线色带沿用 08:00 短线基准。下方选择其他时段，可查看按市场状态调整的短线区间。
+      </div>}
       {estimating && model === '短线基准' && <div className="lt-notice">
         仅调整北京时间 08:00 的短线支撑。短线压力及其他时段沿用「区间内控盘线 + MA250」，第二档沿用「原价反推」。
       </div>}
@@ -165,6 +168,10 @@ export default function LaoTangPage() {
         {estimating ? <small>基准价 {price(selected.base)}　4小时平均波幅 {price(selected.volatility)}</small>
           : <a href={'https://x.com/Xxoo3k5k/status/' + selected.id} target="_blank" rel="noreferrer">查看解盘原文 ↗</a>}
       </header>
+      {estimating && model === '市场状态' && selected.regime && <div className="lt-row">
+        <strong>4 小时状态 · {selected.regime}</strong>
+        <small>{selected.time % DAY === 0 ? '08:00 沿用短线基准' : '与第二档交叉时保留短线基准'}</small>
+      </div>}
       {estimating && needsDaily && selected.references && <div className="lt-row">
         {selected.levels?.周线MA250 != null
           ? ['日线MA250', '周线MA30', '周线MA250'].map(key =>
@@ -201,6 +208,7 @@ export default function LaoTangPage() {
     <LaoTangTrade />
     <details>
       <summary>点位计算与挂单方法</summary>
+      <p>短线按市场状态使用已收盘的 4 小时线。MA30 在 24 小时内变化不足半个平均波幅视为震荡。均线上行且收盘在线上为上涨，下行且收盘在线下为下跌，其他情况为转换。区间上下沿按各状态历史报价相对基准价的偏移估算，距离随 √(基准价 × 波幅) 缩放。08:00 沿用短线基准，第二档保持不变。</p>
       <p>短线基准取前 107 个短线支撑上下沿相对发文前基准价的偏移中位数。08:00 支撑约为基准价下方 3.814% 至 2.749%，若与第二档交叉则保留原估算。适用时段由历史复核选出，尚待新文章验证。</p>
       <p>原价反推取估算前 48 小时内最新一条第二压力，上下沿各加上两次基准价之差的 75%。若下沿不高于短线压力上沿，或中心偏离日周线估算超过 10 倍波幅，则放弃修正。此组合根据已有复核结果选择，尚待新文章验证。</p>
       <p>糖哥参考箱体上下轨、颈线、支压互换、多周期 MA30 / MA250 和控盘线。75,180 在样本中有 14 次作为支撑边界、9 次作为压力边界。精确选线规则尚未公开。</p>
