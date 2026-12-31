@@ -35,7 +35,7 @@ export const schedule = [
 
 // 小时线的时间戳是开盘时间。仅在新小时出现后使用前一小时的收盘价。
 // 日线按 UTC 收盘，周线取周日收盘。仅在下一周期开始后使用该收盘价。
-export function longAverages(hours, daily) {
+export function longAverages(hours, daily, { allowPartial = false } = {}) {
   const result = new Map();
   if (!daily) return result;
   const { start, closes } = daily;
@@ -47,12 +47,12 @@ export function longAverages(hours, daily) {
   for (let i = 0; i < prices.length; i++) {
     const time = start + (i + 1) * DAY;
     if ((time / DAY + 3) % 7 === 0) weeks.push(prices[i]);
-    if (time < first || weeks.length < 250) continue;
-    result.set(time, {
-      日线MA250: mean(prices, 250, i + 1),
-      周线MA30: mean(weeks, 30),
-      周线MA250: mean(weeks, 250),
-    });
+    if (time < first || (!allowPartial && weeks.length < 250)) continue;
+    const levels = {};
+    if (i+1 >= 250) levels.日线MA250 = mean(prices, 250, i + 1);
+    if (weeks.length >= 30) levels.周线MA30 = mean(weeks, 30);
+    if (weeks.length >= 250) levels.周线MA250 = mean(weeks, 250);
+    result.set(time, levels);
   }
   return result;
 }

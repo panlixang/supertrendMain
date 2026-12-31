@@ -17,6 +17,7 @@ export const models = {
   波幅: '原波幅',
   短线基准: '短线基准（实验）',
   市场状态: '短线按市场状态（实验）',
+  日线支撑: '第二支撑 · 日线箱体（实验）',
   乖离250: 'MA250 背驰修正',
   控盘选档: '控盘线选档',
   线与长乖离: '区间内控盘线 + MA250',
@@ -224,6 +225,115 @@ export function pointZone(day, zones, name, reports, [maxDays, maxGap, weight, s
 // 前 107 条短线支撑相对发文前基准价的上下沿偏移中位数。
 export const supportOffsets = [-0.038135497926259504, -0.02749145244048227];
 
+// 2024–2025 年 176 个第二支撑中心距当时基准价的第 90 百分位。
+export const supportLimit = 0.09964630121668483;
+
+export function dailyBox(history, time, days = 7) {
+  const size = days * 6;
+  const midnight = Math.floor(time / 86400) * 86400;
+  const end = history.findLastIndex(b => b.time < midnight) + 1;
+  if (end < size) return null;
+  const windowAt = i => history.slice(i - size, i);
+  const box = windowAt(end);
+  if (box.some((b, j) => b.time !== midnight - (size - j) * 14400)) return null;
+  const low = extreme(box, -1), high = extreme(box, 1);
+  const closes = [box.at(-1).close];
+  let since = midnight;
+  for (let i = end - 6; i >= size; i -= 6) {
+    const prior = windowAt(i);
+    if (prior.slice(0, 6).some((b, j) => b.time !== since - (size + 6 - j) * 14400)) break;
+    if (extreme(prior, -1) !== low || extreme(prior, 1) !== high) break;
+    since -= 86400;
+    closes.unshift(prior.at(-1).close);
+  }
+  return { low, high, since, closes };
+}
+
+// 只供核对，不移动模型报价。按北京时间 08:00 切分完整日线。
+export function completedDays(history, time) {
+  const end = Math.floor(time / 86400) * 86400;
+  const bars = history.filter(b => b.time < end).slice(-420);
+  if (bars.length !== 420 || bars.some((b,i) => b.time !== end - (420-i)*14400)) return null;
+  const days = [];
+  for (let i=0; i<bars.length; i+=6) {
+    const group = bars.slice(i,i+6);
+    days.push({ time: group[0].time, high: extreme(group,1), low: extreme(group,-1), close: group[5].close });
+  }
+  return days;
+}
+
+export function supportLevels(history, time, days = completedDays(history, time)) {
+  if (!days) return null;
+  const end = Math.floor(time / 86400) * 86400;
+  const levels = [];
+  for (let i=0; i<=days.length; i++) {
+    const time = days[i]?.time ?? end;
+    if (i>=7 && (time/86400+3)%7===0) {
+      const price = extreme(days.slice(i-7,i),-1);
+      if (days.slice(i).every(b=>b.close>=price)) levels.push({name:'周低', price, time:days[i-7].time});
+    }
+    if (i<2 || i+2>=days.length) continue;
+    const {low, high} = days[i];
+    const window = days.slice(i-2,i+3);
+    const after = days.slice(i+1);
+    if (low===extreme(window,-1) && after.every(b=>b.close>=low)) {
+      levels.push({name:'日线前低', price:low, time});
+    }
+    if (high!==extreme(window,1)) continue;
+    const j = after.findIndex(b=>b.close>high);
+    if (j<0 || after.slice(j+1).some(b=>b.close<high)) continue;
+    const retest = after.slice(j+1).some(b=>b.low<=high);
+    levels.push({name:'突破位', price:high, time:after[j].time, retest});
+  }
+  return levels;
+}
+
+export const supportAverages = ['日线MA30', '日线MA250', '周线MA30'];
+
+// 只看当前估算时段已知的均线与价位。每组取均线和结构价的中点。
+export function supportPairs(day, levels, zone, first, names = supportAverages) {
+  const [, low, high] = zone;
+  const center = (low + high) / 2;
+  const pairs = [];
+  for (const name of names) {
+    const ma = day.levels?.[name];
+    if (!Number.isFinite(ma) || ma >= first) continue;
+    for (const level of levels) {
+      const gap = Math.abs(ma - level.price);
+      const price = (ma + level.price) / 2;
+      if (level.price >= first || gap > day.base * .005 ||
+          Math.abs(price - center) > day.base * .025 || price + (high-low)/2 >= first) continue;
+      pairs.push({name, ma, level, price, gap});
+    }
+  }
+  return pairs.sort((a,b) => Math.abs(a.price-center) - Math.abs(b.price-center) || a.gap-b.gap);
+}
+
+function dailySupport(day, reports) {
+  const previous = project(day, '市场状态', reports);
+  const first = previous.zones.find(z => z[0] === '短线支撑');
+  const [, low, high] = previous.zones.find(z => z[0] === '第二支撑');
+  const half = (high - low) / 2;
+  const box = day.dailyBox;
+  const report = box && reports.findLast(p => p.time < day.time && p.time >= box.since &&
+    p.zones.some(z => z[0] === '第二支撑'));
+  const ref = report?.zones.find(z => z[0] === '第二支撑');
+  const center = ref && (ref[1] + ref[2]) / 2;
+  let replacement;
+  const intact = ref && box.closes.every((close, i) =>
+    box.since + i * 86400 <= report.time || close >= ref[1]);
+  if (intact && center + half < first[1]) {
+    replacement = ['第二支撑', center - half, center + half, '箱体未变 · 原文中心', center, report.time];
+  } else {
+    const floor = day.base * (1 - supportLimit);
+    if (floor > (low + high) / 2 && floor + half < first[1]) {
+      replacement = ['第二支撑', floor - half, floor + half, '历史距离上限 · 中心', floor];
+    }
+  }
+  if (!replacement) return previous;
+  return { ...previous, zones: previous.zones.map(z => z[0] === '第二支撑' ? replacement : z) };
+}
+
 // 2024–2025 发文前最近时段，先支撑后压力。由老唐点位研究/复算.mjs 校验。
 export const regimeBands = {
   上涨: [[-0.2780204325950746, -0.1802915728388597], [0.16637938263291835, 0.27824379223418966]],
@@ -243,6 +353,7 @@ export function marketState(last, prior) {
 export function project(day, model, reports = []) {
   const { base, volatility: v, zones, references } = day;
   if (model === '波幅' || !references || !v) return day;
+  if (model === '日线支撑') return dailySupport(day, reports);
   if (model === '市场状态') {
     const baseline = project(day, '短线基准', reports);
     const bands = regimeBands[day.regime];
@@ -317,6 +428,7 @@ export function estimateAt(series, i, time, base) {
   if (i >= 500) {
     const history = series.slice(i - 500, i);
     day.regime = marketState(history.at(-1), history.at(-7));
+    day.dailyBox = dailyBox(history, time);
     day.levels = structureLevels(history, time);
     const turns = turningPoints(history.slice(-250));
     day.references = {};

@@ -3,7 +3,8 @@ import archive from './archive.json';
 import { DAY, HOUR, clock, dateOf, estimates, fourHours, loadLive, price, schedule, startOfDay } from './levels';
 import warmup from './warmup.json';
 import daily from './daily.json';
-import { factors, models, project, quoteHistory } from './models';
+import { factors, models, project, quoteHistory, completedDays, supportLevels, supportPairs, supportAverages } from './models';
+import { priceLevels, nearestSupport } from './priceLevels';
 import ZoneChart from './ZoneChart';
 import './laotang.css';
 import './trade.css';
@@ -17,14 +18,14 @@ const quotes = quoteHistory(archive.reports, offline.entries);
 
 export default function LaoTangPage() {
   const [mode, setMode] = useState('live');
-  const [model, setModel] = useState('波幅');
+  const [model, setModel] = useState('市场状态');
   const [live, setLive] = useState(null);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   const [selection, select] = useState(null);
   const [step, setStep] = useState(HOUR);
   const [second, setSecond] = useState(true);
-  const usesQuotes = ['原价反推', '短线基准', '市场状态'].includes(model);
+  const usesQuotes = ['原价反推', '短线基准', '市场状态', '日线支撑'].includes(model);
   const needsDaily = model === '长周期' || usesQuotes;
 
   useEffect(() => {
@@ -66,6 +67,29 @@ export default function LaoTangPage() {
   const selected = entries.find(e => e.time === selection) ?? entries.at(-1);
   const quoteTime = selected.zones.find(z => z[0] === '第二压力')?.[5];
   const quote = quoteTime && quotes.find(r => r.time === quoteTime);
+  const support = selected.zones.find(z => z[0] === '第二支撑');
+  const supportQuote = support?.[5] && quotes.find(r => r.time === support[5]);
+  const nearby = useMemo(() => {
+    if (!estimating || model !== '日线支撑' || !second || !support) return null;
+    const origin = Math.ceil(hours[0].time / (4 * HOUR)) * 4 * HOUR;
+    const history = (live?.prior ?? prior).filter(b => b.time < origin)
+      .concat(fourHours(hours.filter(b => b.time >= origin && b.time < selected.time)));
+    const days = completedDays(history, selected.time);
+    const levels = supportLevels(history, selected.time, days);
+    if (!levels) return null;
+    const center = (support[1]+support[2])/2;
+    const first = selected.zones.find(z => z[0] === '短线支撑');
+    const nearest = ['周低','日线前低','突破位'].map(name => levels.filter(l => l.name === name &&
+      l.price < first[1] && Math.abs(l.price-center) <= selected.base*.025)
+      .sort((a,b) => Math.abs(a.price-center)-Math.abs(b.price-center))[0]).filter(Boolean);
+    const pair = supportPairs(selected, levels, support, first[1])[0];
+    const missing = supportAverages.filter(name => !Number.isFinite(selected.levels?.[name]));
+    const prices = priceLevels(days, selected.time);
+    const references = ['大阳起点','上涨回撤'].map(name=>nearestSupport(
+      prices.filter(p=>p.name===name),center,(support[2]-support[1])/2,first[1],selected.base
+    )).filter(Boolean);
+    return { nearest, pair, missing, references };
+  }, [estimating, model, second, support, hours, live, selected]);
   const index = entries.indexOf(selected);
   // 日线收盘版从北京时间 08:00 持续至次日 08:00，独立于下方六时段查询。
   const chartEntries = useMemo(() => estimating
@@ -119,6 +143,10 @@ export default function LaoTangPage() {
       {estimating && model === '分档' && <div className="lt-notice">
         实验模型 · 发文前最近时段的第二档重叠 29/76，08:00 版为 22/76。旧版「区间内控盘线 + MA250」分别为 26/76 和 24/76。
       </div>}
+      {estimating && model === '日线支撑' && <div className="lt-notice">
+        短线和压力沿用市场状态模型。勾选「第二档」查看第二支撑，图上色带取 08:00 版。
+        解盘归档截至 {dateOf(quotes.at(-1).time)}，实时行情不会自动补充新文章。
+      </div>}
       {estimating && model === '市场状态' && <div className="lt-notice">
         K 线色带沿用 08:00 短线基准。下方选择其他时段，可查看按市场状态调整的短线区间。
       </div>}
@@ -168,7 +196,7 @@ export default function LaoTangPage() {
         {estimating ? <small>基准价 {price(selected.base)}　4小时平均波幅 {price(selected.volatility)}</small>
           : <a href={'https://x.com/Xxoo3k5k/status/' + selected.id} target="_blank" rel="noreferrer">查看解盘原文 ↗</a>}
       </header>
-      {estimating && model === '市场状态' && selected.regime && <div className="lt-row">
+      {estimating && ['市场状态', '日线支撑'].includes(model) && selected.regime && <div className="lt-row">
         <strong>4 小时状态 · {selected.regime}</strong>
         <small>{selected.time % DAY === 0 ? '08:00 沿用短线基准' : '与第二档交叉时保留短线基准'}</small>
       </div>}
@@ -197,6 +225,28 @@ export default function LaoTangPage() {
           </small>}
         </div>)}
       </div>
+      {estimating && model === '日线支撑' && second && <small>
+        {selected.dailyBox && <>7 日箱体 {price(selected.dailyBox.low)} – {price(selected.dailyBox.high)}，
+          自 {dateOf(selected.dailyBox.since)} 08:00 起未变。</>}
+        {supportQuote ? <>第二支撑沿用 <a href={'https://x.com/Xxoo3k5k/status/' + supportQuote.id} target="_blank" rel="noreferrer">
+          {dateOf(supportQuote.time)} {clock(supportQuote.time)} 解盘</a> 的区间中心。</>
+          : support?.[3] === '历史距离上限 · 中心' ? '未沿用原文，已按历史距离上限调整。' : '未调整市场状态模型的第二支撑。'}
+      </small>}
+      {estimating && model === '日线支撑' && second && <small>
+        近 70 日结构参考（不改变报价） · {nearby === null ? '完整日线不足' : !nearby.nearest.length ? '第二支撑附近无有效价位'
+          : nearby.nearest.map(l => l.name + ' ' + price(l.price) + '（' + dateOf(l.time) +
+            (l.retest ? '，已回踩' : '') + (l.price >= support[1] && l.price <= support[2] ? '，区间内' : '') + '）').join(' · ')}
+      </small>}
+      {nearby && <small>
+        均线核对 · {nearby.pair ? <>{nearby.pair.name} {price(nearby.pair.ma)} 与
+          {nearby.pair.level.name} {price(nearby.pair.level.price)} 相差基准价的
+          {(nearby.pair.gap / selected.base * 100).toFixed(2)}%</> : '可用均线中没有符合条件的配对'}
+        {nearby.missing.length > 0 && <>（缺少 {nearby.missing.join('、')}）</>}
+      </small>}
+      {nearby?.references.length > 0 && <small>
+        价格参考 · {nearby.references.map(p => p.name + (p.ratio ? ' ' + +(p.ratio * 100).toFixed(1) + '%' : '') +
+          ' ' + price(p.price) + '（' + p.anchors.map(dateOf).join(' 至 ') + '）').join(' · ')}
+      </small>}
       {estimating && usesQuotes && second && <small>
         {quote ? <>第二压力参考 <a href={'https://x.com/Xxoo3k5k/status/' + quote.id} target="_blank" rel="noreferrer">
           {dateOf(quote.time)} {clock(quote.time)} 解盘</a>，原区间 {quote.zones.find(z => z[0] === '第二压力').slice(1,3).map(price).join(' – ')}。</>
@@ -209,6 +259,10 @@ export default function LaoTangPage() {
     <details>
       <summary>点位计算与挂单方法</summary>
       <p>短线按市场状态使用已收盘的 4 小时线。MA30 在 24 小时内变化不足半个平均波幅视为震荡。均线上行且收盘在线上为上涨，下行且收盘在线下为下跌，其他情况为转换。区间上下沿按各状态历史报价相对基准价的偏移估算，距离随 √(基准价 × 波幅) 缩放。08:00 沿用短线基准，第二档保持不变。</p>
+      <p>日线箱体取最近 7 根已收盘日线的最高和最低价。两端持续不变时，可沿用箱体形成后最近一篇第二支撑的中心。发文后若有日线收在原区间下方则失效。无法沿用时，尝试将过远的中心收至基准价下方约 9.96%（历史第 90 百分位）。两种调整均保留模型宽度，且不能碰到短线支撑。</p>
+      <p>结构参考取完整周低点、左右各两天确认的日线低点，以及日线收盘突破的前高。日期分别为周一、低点日、突破日。后续日线收盘跌破即失效。每类只展示短线支撑下方、距第二支撑中心不超过基准价 2.5% 的最近价位。</p>
+      <p>均线核对将日线 MA30、MA250 和周线 MA30 与有效结构价配对。两价均须低于短线支撑，相差不超过基准价的 0.5%。取中点最靠近第二支撑中心且距离不超过基准价 2.5% 的一组，按当前宽度平移后也须低于短线支撑。仅供核对，不调整区间。</p>
+      <p>价格参考取最近一根实体涨幅达到前 20 日平均高低差的阳线，以前收近似开盘。最近一段已确认上涨的回撤比例取 38.2%、50%、61.8%、78.6%。每类只展示距第二支撑中心不超过基准价 2.5%、按原宽度平移后仍低于短线支撑的最近价位，不参与报价。</p>
       <p>短线基准取前 107 个短线支撑上下沿相对发文前基准价的偏移中位数。08:00 支撑约为基准价下方 3.814% 至 2.749%，若与第二档交叉则保留原估算。适用时段由历史复核选出，尚待新文章验证。</p>
       <p>原价反推取估算前 48 小时内最新一条第二压力，上下沿各加上两次基准价之差的 75%。若下沿不高于短线压力上沿，或中心偏离日周线估算超过 10 倍波幅，则放弃修正。此组合根据已有复核结果选择，尚待新文章验证。</p>
       <p>糖哥参考箱体上下轨、颈线、支压互换、多周期 MA30 / MA250 和控盘线。75,180 在样本中有 14 次作为支撑边界、9 次作为压力边界。精确选线规则尚未公开。</p>

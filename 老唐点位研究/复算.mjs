@@ -4,6 +4,9 @@ import { indicators, estimateAt, project } from '../frontend/src/pages/laotang/m
 import { longAverages } from '../frontend/src/pages/laotang/levels.js';
 import { review } from './结构验证.mjs';
 import { reviewStates } from './状态复核.mjs';
+import { reviewSupport } from './第二支撑复核.mjs';
+import { reviewLevels } from './支撑结构复核.mjs';
+import { reviewPrices } from './价格结构复核.mjs';
 const read = file => JSON.parse(fs.readFileSync(new URL(file, import.meta.url)));
 const reports = read('报价.json');
 const h = read('小时线.json');
@@ -16,8 +19,10 @@ for(const [t,,hi,lo,c] of later.hours){
 const start = 1696118400;
 const hour = 3600;
 const daily=read('../frontend/src/pages/laotang/daily.json');
-const averages=longAverages(h.map((b,i)=>({time:start+i*hour,close:b[2]})),
-  {start:daily.start,closes:daily.closes.slice(0,(start-daily.start)/86400)});
+const hourlyCloses=h.map((b,i)=>({time:start+i*hour,close:b[2]}));
+const priorDaily={start:daily.start,closes:daily.closes.slice(0,(start-daily.start)/86400)};
+const averages=longAverages(hourlyCloses,priorDaily);
+const available=longAverages(hourlyCloses,priorDaily,{allowPartial:true});
 const split = Date.parse('2025-01-01T00:00:00+08:00') / 1000;
 const date = t => new Date((t + 28800) * 1000).toISOString().slice(0,16).replace('T',' ');
 const mean = a => a.reduce((s,x) => s+x,0)/a.length;
@@ -160,3 +165,6 @@ for(const n of names){
 console.log('纳入',rows.length,'排除',excluded.length,'文章',new Set(rows.map(r=>r.id)).size);
 review({h,volume:read('小时成交量.json'),reports,series,start,hour,mean,median,date,round,link,csv,error,overlap,samples});
 reviewStates({rows,split,collect,samples,fit,mean,median,date,round,link,csv,error,overlap,later});
+reviewSupport({rows,collect,mean,median,date,round,link,csv,error,overlap,later,daily,four:series[1][1]});
+reviewLevels({rows,collect,mean,median,date,round,link,csv,error,overlap,later,four:series[1][1],volume:read('小时成交量.json'),start,available});
+reviewPrices({rows,collect,mean,median,date,round,link,csv,error,overlap,later,bars:series[3][1]});
